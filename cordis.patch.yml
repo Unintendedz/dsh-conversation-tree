@@ -1,0 +1,4 @@
+# Mount both the Host RPC and the browser bundle into a DSH profile.
+- insert:
+    - id: conversation-tree
+      name: conversation-tree

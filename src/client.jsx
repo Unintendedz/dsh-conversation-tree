@@ -1,0 +1,536 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import {
+  assistantMessageTurn,
+  buildConversationTree,
+  conversationTreeStats,
+  findUserActionSeat,
+  turnAssistantText,
+  turnUserNodeKey,
+  turnUserText,
+} from './tree.js'
+
+export { buildConversationTree } from './tree.js'
+
+const NS = 'conversation-tree'
+
+const zh = {
+  'view.tree': '树',
+  'tree.title': '对话分支树',
+  'tree.description': '每次重新生成或编辑都会保留原对话，并在这里长出一条新分支。',
+  'tree.emptyTitle': '这条会话不在普通分支树中',
+  'tree.emptyBody': '子代理会话使用单独的层级导航。',
+  'tree.nodes': '{count} 个会话',
+  'tree.branches': '{count} 条分支',
+  'tree.depth': '{count} 层',
+  'tree.open': '打开会话：{title}',
+  'tree.root': '根会话',
+  'tree.child': '分支',
+  'status.current': '当前',
+  'status.running': '生成中',
+  'status.ready': '已保存',
+  'action.regenerate': '重新生成',
+  'action.editUser': '编辑提问',
+  'action.editAssistant': '编辑回答',
+  'action.working': '正在创建分支…',
+  'branch.label': '切换此消息的分支',
+  'branch.previous': '上一个分支',
+  'branch.next': '下一个分支',
+  'branch.error': '无法切换分支：{message}',
+  'dialog.editUserTitle': '编辑提问并生成新分支',
+  'dialog.editAssistantTitle': '编辑回答并生成新分支',
+  'dialog.help': '原分支不会被修改。保存后会打开新的子分支。',
+  'dialog.labelUser': '提问内容',
+  'dialog.labelAssistant': '回答内容',
+  'dialog.cancel': '取消',
+  'dialog.save': '保存为新分支',
+  'error.blank': '内容不能为空。',
+  'error.branch': '无法创建分支：{message}',
+}
+
+const en = {
+  'view.tree': 'Tree',
+  'tree.title': 'Conversation branches',
+  'tree.description': 'Every regenerate or edit keeps the original conversation and grows a new branch here.',
+  'tree.emptyTitle': 'This session is outside the ordinary branch tree',
+  'tree.emptyBody': 'Subagent sessions use their own lineage navigation.',
+  'tree.nodes': '{count} sessions',
+  'tree.branches': '{count} branches',
+  'tree.depth': '{count} levels',
+  'tree.open': 'Open session: {title}',
+  'tree.root': 'Root session',
+  'tree.child': 'Branch',
+  'status.current': 'Current',
+  'status.running': 'Generating',
+  'status.ready': 'Saved',
+  'action.regenerate': 'Regenerate',
+  'action.editUser': 'Edit prompt',
+  'action.editAssistant': 'Edit reply',
+  'action.working': 'Creating branch…',
+  'branch.label': 'Switch branches for this message',
+  'branch.previous': 'Previous branch',
+  'branch.next': 'Next branch',
+  'branch.error': 'Could not switch branch: {message}',
+  'dialog.editUserTitle': 'Edit prompt and create a branch',
+  'dialog.editAssistantTitle': 'Edit reply and create a branch',
+  'dialog.help': 'The original branch stays unchanged. Saving opens a new child branch.',
+  'dialog.labelUser': 'Prompt',
+  'dialog.labelAssistant': 'Reply',
+  'dialog.cancel': 'Cancel',
+  'dialog.save': 'Save as branch',
+  'error.blank': 'Content cannot be blank.',
+  'error.branch': 'Could not create branch: {message}',
+}
+
+const css = `
+.ct-page{box-sizing:border-box;min-height:100%;padding:24px clamp(16px,4vw,44px) 48px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);font-family:var(--dsw-font-family,ui-sans-serif,system-ui,sans-serif)}
+.ct-page *{box-sizing:border-box}.ct-hero{max-width:920px;margin:0 auto 22px;padding-bottom:18px;border-bottom:1px solid var(--dsw-alias-border-l2)}
+.ct-eyebrow{display:flex;align-items:center;gap:8px;margin:0 0 7px;color:var(--dsw-alias-state-business-primary);font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase}
+.ct-title{margin:0;color:var(--dsw-alias-label-primary);font-size:24px;line-height:32px;font-weight:650}.ct-description{max-width:680px;margin:7px 0 0;color:var(--dsw-alias-label-secondary);font-size:14px;line-height:22px}
+.ct-stats{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 0;padding:0;list-style:none}.ct-stat{padding:4px 9px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;font-variant-numeric:tabular-nums}
+.ct-treeWrap{max-width:920px;margin:0 auto}.ct-tree,.ct-children{margin:0;padding:0;list-style:none}.ct-children{position:relative;margin:10px 0 0 23px;padding-left:24px}.ct-children:before{position:absolute;top:-10px;bottom:20px;left:7px;width:1px;background:var(--dsw-alias-border-l2);content:""}
+.ct-item{position:relative;margin:0 0 10px}.ct-children>.ct-item:before{position:absolute;top:24px;left:-16px;width:16px;height:1px;background:var(--dsw-alias-border-l2);content:""}
+.ct-node{display:grid;width:100%;grid-template-columns:minmax(0,1fr) auto;gap:10px 16px;align-items:center;padding:12px 14px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;color:inherit;background:transparent;text-align:left;cursor:pointer;transition:border-color .16s ease,background .16s ease,transform .16s ease}
+.ct-node:hover{border-color:var(--dsw-alias-border-l3);background:var(--dsw-alias-interactive-bg-hover);transform:translateY(-1px)}.ct-node:focus-visible,.ct-inlineButton:focus-visible,.ct-branchButton:focus-visible,.ct-dialogButton:focus-visible,.ct-dialogText:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
+.ct-node[data-current=true]{border-color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-bg-module-platform);box-shadow:inset 3px 0 0 var(--dsw-alias-state-business-primary)}
+.ct-nodeMain{min-width:0}.ct-nodeLabel{display:flex;align-items:center;gap:8px;min-width:0}.ct-nodeTitle{overflow:hidden;color:var(--dsw-alias-label-primary);font-size:14px;line-height:20px;font-weight:560;text-overflow:ellipsis;white-space:nowrap}.ct-nodeKind{flex:none;color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px}
+.ct-nodeMeta{display:flex;flex-wrap:wrap;gap:6px 10px;margin-top:3px;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}.ct-nodeId{max-width:260px;overflow:hidden;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;text-overflow:ellipsis;white-space:nowrap}.ct-status{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;color:var(--dsw-alias-label-tertiary);font-size:12px}.ct-statusDot{width:7px;height:7px;border-radius:50%;background:var(--dsw-alias-label-caption)}.ct-status[data-state=running] .ct-statusDot{background:var(--dsw-alias-state-warn-primary)}.ct-status[data-state=current] .ct-statusDot{background:var(--dsw-alias-state-business-primary)}
+.ct-empty{max-width:680px;margin:48px auto;padding:22px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;text-align:center}.ct-empty h2{margin:0 0 6px;font-size:16px}.ct-empty p{margin:0;color:var(--dsw-alias-label-secondary);font-size:13px}
+.ct-actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:3px 0 5px}.ct-action{display:inline-flex;min-height:30px;align-items:center;gap:5px;padding:4px 8px;border:0;border-radius:6px;color:var(--dsw-alias-label-tertiary);background:transparent;font:inherit;font-size:12px;line-height:18px;cursor:pointer;transition:color .15s ease,background .15s ease}.ct-action:hover:not(:disabled){color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.ct-action:disabled{opacity:.48;cursor:not-allowed}.ct-icon{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.ct-working{margin-left:4px;color:var(--dsw-alias-label-tertiary);font-size:11px}.ct-error{flex-basis:100%;margin:2px 0 0;color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:18px}
+.ct-inlineButton,.ct-branchButton{display:inline-flex;width:28px;height:28px;flex:none;align-items:center;justify-content:center;padding:0;border:0;border-radius:6px;color:var(--dsw-alias-label-tertiary);background:transparent;font:inherit;cursor:pointer;transition:color .15s ease,background .15s ease}.ct-inlineButton:hover:not(:disabled),.ct-branchButton:hover:not(:disabled){color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.ct-inlineButton:disabled,.ct-branchButton:disabled{opacity:.38;cursor:not-allowed}.ct-branchNav{order:1;display:inline-flex;height:28px;align-items:center;gap:1px;margin-inline:2px;color:var(--dsw-alias-label-tertiary)}.ct-branchCounter{min-width:34px;text-align:center;font-size:11px;line-height:18px;font-variant-numeric:tabular-nums;white-space:nowrap}.ct-branchButton{width:24px}.ct-chevron{width:13px;height:13px}.ct-inlineStatus{margin-inline:3px;color:var(--dsw-alias-label-tertiary);font-size:11px;white-space:nowrap}.ct-inlineError{max-width:240px;overflow:hidden;margin-inline:3px;color:var(--dsw-alias-state-error-primary);font-size:11px;text-overflow:ellipsis;white-space:nowrap}
+.ct-overlay{position:fixed;inset:0;z-index:1200;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(0,0,0,.46)}.ct-dialog{width:min(620px,100%);max-height:min(720px,calc(100vh - 40px));overflow:auto;padding:20px;border:1px solid var(--dsw-alias-border-l2-darkmode-thin,var(--dsw-alias-border-l2));border-radius:12px;color:var(--dsw-alias-label-primary);background:var(--dsw-specific-menu,var(--dsw-alias-bg-base));box-shadow:var(--dsw-shadow-lv3)}.ct-dialogTitle{margin:0;font-size:17px;line-height:24px}.ct-dialogHelp{margin:5px 0 18px;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px}.ct-dialogLabel{display:block;margin:0 0 7px;color:var(--dsw-alias-label-secondary);font-size:12px;font-weight:600}.ct-dialogText{display:block;width:100%;min-height:220px;resize:vertical;padding:12px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;color:var(--dsw-alias-label-primary);background:var(--dsw-specific-input-major,var(--dsw-alias-bg-base));font:inherit;font-size:14px;line-height:22px}.ct-dialogActions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}.ct-dialogButton{min-height:36px;padding:7px 13px;border:1px solid var(--dsw-alias-border-l2);border-radius:7px;color:var(--dsw-alias-label-primary);background:transparent;font:inherit;font-size:13px;cursor:pointer}.ct-dialogButton:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}.ct-dialogButton[data-primary=true]{border-color:var(--dsw-alias-state-business-primary);color:#fff;background:var(--dsw-alias-state-business-primary)}.ct-dialogButton[data-primary=true]:hover:not(:disabled){filter:brightness(1.08)}.ct-dialogButton:disabled{opacity:.5;cursor:not-allowed}
+@media(max-width:600px){.ct-page{padding:18px 12px 36px}.ct-title{font-size:20px;line-height:28px}.ct-children{margin-left:10px;padding-left:16px}.ct-children:before{left:4px}.ct-children>.ct-item:before{left:-12px;width:12px}.ct-node{grid-template-columns:1fr;padding:11px}.ct-status{justify-self:start}.ct-inlineButton,.ct-branchButton{width:40px;height:40px}.ct-branchNav{height:40px}.ct-dialogButton{min-height:44px}.ct-dialog{padding:16px}.ct-dialogText{min-height:180px}}
+@media(prefers-reduced-motion:reduce){.ct-node,.ct-inlineButton,.ct-branchButton{transition:none}.ct-node:hover{transform:none}}
+`
+
+function installStyles() {
+  if (typeof document === 'undefined') return
+  const id = 'conversation-tree/client.css'
+  if (document.querySelector(`style[data-plugin-css="${id}"]`) !== null) return
+  const tag = document.createElement('style')
+  tag.setAttribute('data-plugin-css', id)
+  tag.dataset.plugin = NS
+  tag.textContent = css
+  document.head.appendChild(tag)
+}
+
+installStyles()
+
+function Icon({ kind }) {
+  const paths = kind === 'regenerate'
+    ? <><path d="M3 7a6 6 0 1 1 1.5 6"/><path d="M3 3v4h4"/></>
+    : kind === 'previous'
+      ? <path d="m11 4-4 5 4 5"/>
+      : kind === 'next'
+        ? <path d="m7 4 4 5-4 5"/>
+    : kind === 'tree'
+      ? <><path d="M8 3v4M4 13v-2a4 4 0 0 1 4-4 4 4 0 0 1 4 4v2"/><rect x="2" y="13" width="4" height="3" rx="1"/><rect x="10" y="13" width="4" height="3" rx="1"/></>
+      : <><path d="M3 13.5V16h2.5L14 7.5 11.5 5 3 13.5Z"/><path d="m10.5 6 2.5 2.5"/></>
+  return <svg className={kind === 'previous' || kind === 'next' ? 'ct-icon ct-chevron' : 'ct-icon'} viewBox="0 0 18 18" aria-hidden="true">{paths}</svg>
+}
+
+function formatTime(value) {
+  if (!Number.isFinite(value) || value <= 0) return ''
+  return new Date(value).toLocaleString([], {
+    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+  })
+}
+
+function TreeNode({ node, depth, openSession, t }) {
+  const state = node.isCurrent ? 'current' : node.running ? 'running' : 'ready'
+  const status = node.isCurrent ? t('status.current') : node.running ? t('status.running') : t('status.ready')
+  return (
+    <li className="ct-item">
+      <button
+        type="button"
+        className="ct-node"
+        data-current={node.isCurrent ? 'true' : 'false'}
+        aria-current={node.isCurrent ? 'page' : undefined}
+        aria-label={t('tree.open', { title: node.displayTitle })}
+        onClick={() => { openSession(node.id) }}
+      >
+        <span className="ct-nodeMain">
+          <span className="ct-nodeLabel">
+            <span className="ct-nodeKind">{depth === 0 ? t('tree.root') : t('tree.child')}</span>
+            <span className="ct-nodeTitle">{node.displayTitle}</span>
+          </span>
+          <span className="ct-nodeMeta">
+            <span className="ct-nodeId">{node.id}</span>
+            {formatTime(node.updatedAt) !== '' && <time dateTime={new Date(node.updatedAt).toISOString()}>{formatTime(node.updatedAt)}</time>}
+          </span>
+        </span>
+        <span className="ct-status" data-state={state}>
+          <span className="ct-statusDot" aria-hidden="true" />{status}
+        </span>
+      </button>
+      {node.children.length > 0 && (
+        <ol className="ct-children">
+          {node.children.map(child => (
+            <TreeNode key={child.id} node={child} depth={depth + 1} openSession={openSession} t={t} />
+          ))}
+        </ol>
+      )}
+    </li>
+  )
+}
+
+export function ConversationTreeView({ sessionId, useSessions, openSession, t }) {
+  const list = useSessions(state => state)
+  const tree = useMemo(() => buildConversationTree(list, sessionId), [list, sessionId])
+  const stats = useMemo(() => conversationTreeStats(tree), [tree])
+  if (tree === null) {
+    return (
+      <section className="ct-page">
+        <div className="ct-empty">
+          <h2>{t('tree.emptyTitle')}</h2>
+          <p>{t('tree.emptyBody')}</p>
+        </div>
+      </section>
+    )
+  }
+  return (
+    <section className="ct-page" aria-labelledby="ct-tree-title">
+      <header className="ct-hero">
+        <p className="ct-eyebrow"><Icon kind="tree" />{t('view.tree')}</p>
+        <h1 className="ct-title" id="ct-tree-title">{t('tree.title')}</h1>
+        <p className="ct-description">{t('tree.description')}</p>
+        <ul className="ct-stats" aria-label={t('tree.title')}>
+          <li className="ct-stat">{t('tree.nodes', { count: String(stats.nodes) })}</li>
+          <li className="ct-stat">{t('tree.branches', { count: String(stats.branches) })}</li>
+          <li className="ct-stat">{t('tree.depth', { count: String(stats.depth) })}</li>
+        </ul>
+      </header>
+      <nav className="ct-treeWrap" aria-label={t('tree.title')}>
+        <ol className="ct-tree"><TreeNode node={tree} depth={0} openSession={openSession} t={t} /></ol>
+      </nav>
+    </section>
+  )
+}
+
+function EditDialog({ action, initialText, busy, error, onCancel, onSubmit, t }) {
+  const [text, setText] = useState(initialText)
+  const textarea = useRef(null)
+  const userEdit = action === 'edit-user'
+  useEffect(() => {
+    textarea.current?.focus()
+    textarea.current?.select()
+    const onKeyDown = event => {
+      if (event.key === 'Escape' && !busy) onCancel()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => { document.removeEventListener('keydown', onKeyDown) }
+  }, [busy, onCancel])
+  const blank = text.trim() === ''
+  return (
+    <div className="ct-overlay" onMouseDown={event => {
+      if (event.target === event.currentTarget && !busy) onCancel()
+    }}>
+      <section
+        className="ct-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="ct-dialog-title"
+        aria-describedby="ct-dialog-help"
+      >
+        <h2 className="ct-dialogTitle" id="ct-dialog-title">
+          {t(userEdit ? 'dialog.editUserTitle' : 'dialog.editAssistantTitle')}
+        </h2>
+        <p className="ct-dialogHelp" id="ct-dialog-help">{t('dialog.help')}</p>
+        <label className="ct-dialogLabel" htmlFor="ct-dialog-text">
+          {t(userEdit ? 'dialog.labelUser' : 'dialog.labelAssistant')}
+        </label>
+        <textarea
+          ref={textarea}
+          id="ct-dialog-text"
+          className="ct-dialogText"
+          value={text}
+          disabled={busy}
+          onChange={event => { setText(event.target.value) }}
+        />
+        {blank && <p className="ct-error">{t('error.blank')}</p>}
+        {error !== null && <p className="ct-error" role="alert">{error}</p>}
+        <div className="ct-dialogActions">
+          <button type="button" className="ct-dialogButton" disabled={busy} onClick={onCancel}>
+            {t('dialog.cancel')}
+          </button>
+          <button
+            type="button"
+            className="ct-dialogButton"
+            data-primary="true"
+            disabled={busy || blank}
+            onClick={() => { onSubmit(text) }}
+          >
+            {t('dialog.save')}
+          </button>
+        </div>
+      </section>
+    </div>
+  )
+}
+
+export function selectTurnActions(owner) {
+  const turn = owner?.turn
+  const closing = turn?.data?.get?.('turn-tail')?.closing
+  return turn?.status === 'closed' && closing !== null && closing !== undefined
+    ? { turn: turn.turn }
+    : null
+}
+
+function resultError(result) {
+  return result?.ok === false && typeof result.error?.message === 'string'
+    ? result.error.message
+    : 'unknown error'
+}
+
+function useBranchNavigation(loadNavigation, sessionId, turn, role) {
+  const [all, setAll] = useState(null)
+  useEffect(() => {
+    let current = true
+    setAll(null)
+    if (!Number.isSafeInteger(turn)) return () => { current = false }
+    void loadNavigation(sessionId).then(result => {
+      if (current && result?.ok) setAll(result.value)
+    })
+    return () => { current = false }
+  }, [loadNavigation, role, sessionId, turn])
+  return all?.[role]?.[turn] ?? null
+}
+
+function useBranchMutation({ sessionId, turn, createBranch, openBranch, t }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  const abort = useRef(null)
+  useEffect(() => () => { abort.current?.abort() }, [])
+
+  const run = async (action, text, onCreated) => {
+    setBusy(true)
+    setError(null)
+    const controller = new AbortController()
+    abort.current = controller
+    try {
+      const result = await createBranch({
+        sessionId,
+        action,
+        turn,
+        ...(text === undefined ? {} : { text }),
+      }, controller.signal)
+      if (!result?.ok) throw new Error(resultError(result))
+      onCreated?.()
+      await openBranch(result.value.sessionId)
+    } catch (cause) {
+      if (controller.signal.aborted) return
+      const message = cause instanceof Error ? cause.message : String(cause)
+      setError(t('error.branch', { message }))
+    } finally {
+      if (!controller.signal.aborted) setBusy(false)
+    }
+  }
+  return { busy, error, setError, run }
+}
+
+function BranchNavigator({ navigation, openBranch, t }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  if (navigation === null || navigation.ids.length < 2) return null
+  const move = async index => {
+    setBusy(true)
+    setError(null)
+    try {
+      await openBranch(navigation.ids[index])
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause)
+      setError(t('branch.error', { message }))
+      setBusy(false)
+    }
+  }
+  return (
+    <>
+      <nav className="ct-branchNav" aria-label={t('branch.label')}>
+        <button
+          type="button"
+          className="ct-branchButton"
+          aria-label={t('branch.previous')}
+          title={t('branch.previous')}
+          disabled={busy || navigation.index === 0}
+          onClick={() => { void move(navigation.index - 1) }}
+        >
+          <Icon kind="previous" />
+        </button>
+        <span className="ct-branchCounter" aria-live="polite">
+          {navigation.index + 1} / {navigation.ids.length}
+        </span>
+        <button
+          type="button"
+          className="ct-branchButton"
+          aria-label={t('branch.next')}
+          title={t('branch.next')}
+          disabled={busy || navigation.index === navigation.ids.length - 1}
+          onClick={() => { void move(navigation.index + 1) }}
+        >
+          <Icon kind="next" />
+        </button>
+      </nav>
+      {error !== null && <span className="ct-inlineError" role="alert" title={error}>{error}</span>}
+    </>
+  )
+}
+
+function EditButton({ kind = 'edit', label, disabled, onClick }) {
+  return (
+    <button
+      type="button"
+      className="ct-inlineButton"
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <Icon kind={kind} />
+    </button>
+  )
+}
+
+export function UserBranchActions({ matched, sessionId, useSession, createBranch, loadNavigation, openBranch, t }) {
+  const turn = matched.turn
+  const userText = useSession(snapshot => turnUserText(snapshot, turn))
+  const userNodeKey = useSession(snapshot => turnUserNodeKey(snapshot, turn))
+  const navigation = useBranchNavigation(loadNavigation, sessionId, turn, 'user')
+  const [seat, setSeat] = useState(null)
+  const [dialog, setDialog] = useState(null)
+  const mutation = useBranchMutation({ sessionId, turn, createBranch, openBranch, t })
+  useEffect(() => {
+    setSeat(typeof document === 'undefined' ? null : findUserActionSeat(document, userNodeKey))
+  }, [userNodeKey])
+
+  const controls = seat === null ? null : createPortal((
+    <>
+      <EditButton
+        label={t('action.editUser')}
+        disabled={mutation.busy || userText === ''}
+        onClick={() => {
+          mutation.setError(null)
+          setDialog({ action: 'edit-user', text: userText })
+        }}
+      />
+      <BranchNavigator navigation={navigation} openBranch={openBranch} t={t} />
+      {mutation.busy && <span className="ct-inlineStatus" role="status">{t('action.working')}</span>}
+      {mutation.error !== null && dialog === null && (
+        <span className="ct-inlineError" role="alert" title={mutation.error}>{mutation.error}</span>
+      )}
+    </>
+  ), seat)
+
+  return (
+    <>
+      {controls}
+      {dialog !== null && typeof document !== 'undefined' && createPortal((
+        <EditDialog
+          action={dialog.action}
+          initialText={dialog.text}
+          busy={mutation.busy}
+          error={mutation.error}
+          onCancel={() => { setDialog(null); mutation.setError(null) }}
+          onSubmit={text => { void mutation.run(dialog.action, text, () => { setDialog(null) }) }}
+          t={t}
+        />
+      ), document.body)}
+    </>
+  )
+}
+
+export function AssistantBranchActions({ messageId, sessionId, useSession, createBranch, loadNavigation, openBranch, t }) {
+  const turn = useSession(snapshot => assistantMessageTurn(snapshot, messageId))
+  const userText = useSession(snapshot => turnUserText(snapshot, turn))
+  const assistantText = useSession(snapshot => turnAssistantText(snapshot, turn))
+  const navigation = useBranchNavigation(loadNavigation, sessionId, turn, 'assistant')
+  const [dialog, setDialog] = useState(null)
+  const mutation = useBranchMutation({ sessionId, turn, createBranch, openBranch, t })
+
+  return (
+    <>
+      <EditButton
+        kind="regenerate"
+        label={t('action.regenerate')}
+        disabled={mutation.busy || userText === '' || !Number.isSafeInteger(turn)}
+        onClick={() => { void mutation.run('regenerate') }}
+      />
+      <EditButton
+        label={t('action.editAssistant')}
+        disabled={mutation.busy || assistantText === '' || !Number.isSafeInteger(turn)}
+        onClick={() => {
+          mutation.setError(null)
+          setDialog({ action: 'edit-assistant', text: assistantText })
+        }}
+      />
+      <BranchNavigator navigation={navigation} openBranch={openBranch} t={t} />
+      {mutation.busy && <span className="ct-inlineStatus" role="status">{t('action.working')}</span>}
+      {mutation.error !== null && dialog === null && (
+        <span className="ct-inlineError" role="alert" title={mutation.error}>{mutation.error}</span>
+      )}
+      {dialog !== null && typeof document !== 'undefined' && createPortal((
+        <EditDialog
+          action={dialog.action}
+          initialText={dialog.text}
+          busy={mutation.busy}
+          error={mutation.error}
+          onCancel={() => { setDialog(null); mutation.setError(null) }}
+          onSubmit={text => { void mutation.run(dialog.action, text, () => { setDialog(null) }) }}
+          t={t}
+        />
+      ), document.body)}
+    </>
+  )
+}
+
+export const inject = ['slots', 'sessions', 'locale', 'connection']
+
+export function apply(ctx) {
+  const t = ctx.locale.bind(NS)
+  const navigationCache = new Map()
+  ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'conversation-tree: dictionaries')
+  const openBranch = async sessionId => {
+    if (ctx.sessions.list.getSnapshot().byId[sessionId] === undefined) await ctx.sessions.refresh()
+    if (ctx.sessions.list.getSnapshot().byId[sessionId] === undefined) {
+      throw new Error(`new branch "${sessionId}" is not available in the session list`)
+    }
+    ctx.sessions.open(sessionId)
+  }
+  const createBranch = async (payload, signal) => {
+    const result = await ctx.connection.rpc.call('/conversation-tree', 'branch', payload, signal)
+    if (result?.ok) navigationCache.clear()
+    return result
+  }
+  const loadNavigation = sessionId => {
+    const cached = navigationCache.get(sessionId)
+    if (cached !== undefined) return cached
+    const request = ctx.connection.rpc.call('/conversation-tree', 'navigation', { sessionId })
+      .then(result => {
+        if (!result?.ok) navigationCache.delete(sessionId)
+        return result
+      })
+    navigationCache.set(sessionId, request)
+    return request
+  }
+  const injectBranch = () => ({ createBranch, loadNavigation, openBranch })
+  ctx.slots.inject('conversation.view', () => ctx.slots.register({
+    name: 'conversation.view',
+    id: 'branches',
+    order: 20,
+    locale: NS,
+    label: () => t('view.tree'),
+    inject: () => ({ openSession: sessionId => { ctx.sessions.open(sessionId) } }),
+  }, ConversationTreeView))
+  ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({
+    name: 'conversation.chat.turnTail',
+    locale: NS,
+    select: selectTurnActions,
+    inject: injectBranch,
+  }, UserBranchActions))
+  ctx.slots.inject('conversation.chat.assistant-actions', () => ctx.slots.register({
+    name: 'conversation.chat.assistant-actions',
+    id: 'branch-actions',
+    order: 20,
+    locale: NS,
+    inject: injectBranch,
+  }, AssistantBranchActions))
+}
