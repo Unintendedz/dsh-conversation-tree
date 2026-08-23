@@ -49,7 +49,7 @@ test('archiving one physical branch hides its complete logical conversation', ()
   assert.deepEqual(logicalConversationArchiveIds(list, ['branch']), ['branch', 'root'])
 })
 
-test('publishes prompt actions after an ended step whose turn never closed', () => {
+test('keeps interrupted prompt actions stable through the eventual turn end', () => {
   const definition = tree.interruptedTurnActionsDefinition
   assert.equal(typeof definition, 'object')
 
@@ -78,7 +78,16 @@ test('publishes prompt actions after an ended step whose turn never closed', () 
   })
 
   state = definition.update({ state }, { event: turnEnd })
-  assert.equal(definition.buildViewNode({ ...context, state }), null)
+  assert.deepEqual(definition.buildViewNode({ ...context, state }), {
+    key: 'interrupt:3',
+    kind: 'dsh-conversation-tree-interrupted-actions',
+    id: '3',
+    target: 'chat',
+    anchorSeq: 7,
+    location: { kind: 'turn', turn: { turn: 3 } },
+    visibility: 'hidden',
+    data: { turn: 3 },
+  })
 })
 
 test('counts message forks without treating every continued message as another branch level', () => {

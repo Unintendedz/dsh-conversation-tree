@@ -10,6 +10,7 @@
 - **内联切换**：在发生分叉的提问或回答旁显示 `‹ 2 / 5 ›`，可直接切换同一消息的上一个/下一个分支；在 AI 操作栏里位于原生“创建分支”按钮右侧。
 - **消息树**：共享历史只显示一次；编辑提问、重新生成回答、编辑回答都会在被替换的具体消息处分叉。点击任意消息路径即可打开背后的会话。
 - **一个逻辑会话**：普通父子 Session 家族在侧栏中折叠为一行。切换分支只会改变这一行当前打开的版本，不再把每个物理分支暴露成一条新对话。
+- **实时继续对话**：可在任意分支上继续发送消息，当前聊天会立即更新；正常轮次结束后不需要刷新页面。
 
 每个不可变分支在底层仍保存为物理子 Session，因此不会重写源历史；这只是实现细节。侧栏折叠仅发生在客户端展示层，不会真正归档或删除任何版本，所有分支仍可通过内联切换和消息树访问。子 Session 会记录 `parentSession`，继承源会话的工作目录与 preset，并采用提交分支动作时选中的 provider、模型和推理强度，而不是目标旧轮次的模型设置。
 
@@ -21,7 +22,7 @@
 ## 安装
 
 ```sh
-dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.4.2
+dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.4.3
 ```
 
 随后重启正在运行的 DSH Web 服务。进入任意已完成的对话后，编辑提问会出现在用户消息下方，重新生成和编辑回答会出现在 AI 回复下方；有多个版本的消息会在创建分支按钮右侧显示内联分支计数器。顶部的 **树** 页签用于浏览共享前缀只出现一次的完整消息树。
@@ -31,7 +32,7 @@ dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.4.2
 安装新版本 tag 后重启服务：
 
 ```sh
-dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.4.2
+dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.4.3
 ```
 
 ## 卸载

@@ -26,7 +26,8 @@ export const interruptedTurnActionsDefinition = {
   },
   buildViewNode: context => {
     const state = context.state
-    if (state?.ended !== true || state.closed) return null
+    if ((state?.anchorSeq ?? 0) === 0) return null
+    // DSH nodes may become hidden after publication, but cannot be withdrawn.
     const location = context.start?.location ?? context.matches[0]?.location ?? { kind: 'unresolved' }
     return {
       key: context.key,
@@ -35,7 +36,7 @@ export const interruptedTurnActionsDefinition = {
       target: 'chat',
       anchorSeq: state.anchorSeq,
       location,
-      visibility: 'visible',
+      visibility: state.ended && !state.closed ? 'visible' : 'hidden',
       data: { turn: state.turn },
     }
   },

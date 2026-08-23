@@ -21,6 +21,8 @@ A DSH Web plugin for immutable conversation branches and message-level tree brow
 - **One logical conversation**: ordinary parent/child session families collapse
   to one sidebar row. Switching branches changes which version that row opens;
   it does not expose every physical branch as another conversation.
+- **Live continuation**: sending a follow-up from any branch updates the current
+  chat immediately; completing a normal turn does not require a page refresh.
 
 Each immutable branch is still stored as a physical child session so no source
 history is rewritten. This is an implementation detail: the client-only sidebar
@@ -38,7 +40,7 @@ submitted—not the historical target turn's model settings.
 ## Install
 
 ```sh
-dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.4.2
+dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.4.3
 ```
 
 Restart the running DSH Web service. In a completed conversation, prompt
@@ -52,7 +54,7 @@ available for browsing the complete message tree.
 Install the new tag, then restart the service:
 
 ```sh
-dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.4.2
+dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.4.3
 ```
 
 ## Uninstall
