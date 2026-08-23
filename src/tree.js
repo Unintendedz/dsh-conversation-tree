@@ -1,5 +1,101 @@
 /** Pure client-side derivations shared by the message tree and its tests. */
 
+/** Keep prompt actions mounted when a stopped step never receives turn/end. */
+export const interruptedTurnActionsDefinition = {
+  kind: 'dsh-conversation-tree-interrupted-actions',
+  target: 'chat',
+  match: event => {
+    const turn = event.data?.turn
+    if (!Number.isSafeInteger(turn)) return null
+    if (event.type === 'turn/start') return { id: String(turn), role: 'start' }
+    return ['step/start', 'step/end', 'turn/end'].includes(event.type)
+      ? { id: String(turn), role: 'update' }
+      : null
+  },
+  start: (_context, match) => {
+    if (match.event.type !== 'turn/start') throw new Error('interrupted actions require turn/start')
+    return { turn: match.event.data.turn, ended: false, closed: false, anchorSeq: 0 }
+  },
+  update: (context, match) => {
+    if (match.event.type === 'step/start') return { ...context.state, ended: false }
+    if (match.event.type === 'step/end') {
+      return { ...context.state, ended: true, anchorSeq: match.event.seq }
+    }
+    if (match.event.type === 'turn/end') return { ...context.state, closed: true }
+    return context.state
+  },
+  buildViewNode: context => {
+    const state = context.state
+    if (state?.ended !== true || state.closed) return null
+    const location = context.start?.location ?? context.matches[0]?.location ?? { kind: 'unresolved' }
+    return {
+      key: context.key,
+      kind: 'dsh-conversation-tree-interrupted-actions',
+      id: context.id,
+      target: 'chat',
+      anchorSeq: state.anchorSeq,
+      location,
+      visibility: 'visible',
+      data: { turn: state.turn },
+    }
+  },
+}
+
+/**
+ * Project every ordinary parent/child session family as one logical conversation.
+ * The returned ids are a client-only visibility mask; no session is archived on
+ * the host, so opening an older branch remains fully reversible.
+ */
+export function logicalConversationArchiveIds(list, hostArchivedIds) {
+  const byId = list?.byId ?? {}
+  const ids = Array.isArray(list?.ids) ? list.ids : Object.keys(byId)
+  const hostArchived = new Set(hostArchivedIds)
+  const families = new Map()
+
+  const rootFor = id => {
+    const seen = new Set()
+    let current = id
+    while (true) {
+      if (seen.has(current)) return null
+      seen.add(current)
+      const parent = byId[current]?.parentId
+      if (typeof parent !== 'string' || byId[parent]?.origin === 'subagent') return current
+      if (byId[parent] === undefined) return current
+      current = parent
+    }
+  }
+
+  for (const id of ids) {
+    if (byId[id]?.origin === 'subagent') continue
+    const root = rootFor(id)
+    if (root === null) continue
+    const family = families.get(root) ?? []
+    family.push(id)
+    families.set(root, family)
+  }
+
+  const hidden = new Set(hostArchived)
+  for (const family of families.values()) {
+    if (family.length < 2) continue
+    if (family.some(id => hostArchived.has(id))) {
+      for (const id of family) hidden.add(id)
+      continue
+    }
+    const visible = family.includes(list.current)
+      ? list.current
+      : [...family].sort((left, right) => {
+          const byTime = (byId[right]?.updatedAt ?? 0) - (byId[left]?.updatedAt ?? 0)
+          return byTime || left.localeCompare(right)
+        })[0]
+    for (const id of family) if (id !== visible) hidden.add(id)
+  }
+
+  return [
+    ...hostArchivedIds,
+    ...ids.filter(id => hidden.has(id) && !hostArchived.has(id)),
+  ]
+}
+
 /** Count persisted sessions, visible messages, and actual fork points. */
 export function conversationTreeStats(tree) {
   if (tree === null) return { sessions: 0, messages: 0, forks: 0 }

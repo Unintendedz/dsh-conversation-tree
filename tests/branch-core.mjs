@@ -106,6 +106,30 @@ test('editing a user message preserves non-text attachments and generates from t
   assert.equal(events[10].data.content[0].text, 'Second question')
 })
 
+test('editing a prompt accepts a manually stopped step without a turn end', () => {
+  const events = conversation().slice(0, 12)
+  events.push(
+    event('assistant/chunk', 12, {
+      turn: 2, step: 1, chunk: { type: 'reasoning-delta', text: 'partial reasoning' },
+    }),
+    event('step/end', 13, { turn: 2, step: 1 }),
+  )
+
+  const plan = planBranch(events, {
+    action: 'edit-user',
+    turn: 2,
+    text: 'Edited after stop',
+  })
+
+  assert.equal(plan.mode, 'generate')
+  assert.deepEqual(plan.seed, events.slice(0, 8))
+  assert.deepEqual(plan.prompt.content, [
+    { type: 'text', text: 'Edited after stop' },
+    { type: 'image', attachment: { id: 'image-1' } },
+  ])
+  assert.deepEqual(plan.config, events[11].data.header.config)
+})
+
 test('regenerating the first turn creates a valid empty seed', () => {
   const plan = planBranch(conversation(), { action: 'regenerate', turn: 1 })
   assert.deepEqual(plan.seed, [])
@@ -144,7 +168,13 @@ test('edit actions reject blank text and incomplete target turns', () => {
     error => error instanceof BranchInputError && error.code === 'invalid-text',
   )
   assert.throws(
-    () => planBranch(conversation().slice(0, 14), { action: 'regenerate', turn: 2 }),
+    () => planBranch(conversation().slice(0, 13), { action: 'regenerate', turn: 2 }),
+    error => error instanceof BranchInputError && error.code === 'turn-incomplete',
+  )
+  assert.throws(
+    () => planBranch(conversation().slice(0, 14), {
+      action: 'edit-assistant', turn: 2, text: 'Cannot edit an unclosed reply',
+    }),
     error => error instanceof BranchInputError && error.code === 'turn-incomplete',
   )
   assert.throws(

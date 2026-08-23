@@ -8,7 +8,8 @@ A DSH Web plugin for immutable conversation branches and message-level tree brow
   and run the original user prompt again.
 - **Edit a prompt**: edit directly beneath the real user message, preserve its
   non-text attachments, then continue in a new child session with the edited
-  text.
+  text. The edit action remains available after generation is manually stopped,
+  including interrupted steps that never receive a `turn/end` event.
 - **Edit a reply**: copy through the selected turn and replace the last
   assistant reply in a child session without calling the model.
 - **Inline switching**: show `‹ 2 / 5 ›` beside any branched user message or
@@ -17,10 +18,17 @@ A DSH Web plugin for immutable conversation branches and message-level tree brow
 - **Message tree**: shared history appears once, while edited prompts and
   regenerated or edited replies fork at the exact message they replace. Select
   any message path to open its backing session.
+- **One logical conversation**: ordinary parent/child session families collapse
+  to one sidebar row. Switching branches changes which version that row opens;
+  it does not expose every physical branch as another conversation.
 
-Every action creates a new session; the source session is never modified.
-Child sessions record `parentSession` and inherit the source working directory,
-preset, and target-turn model configuration.
+Each immutable branch is still stored as a physical child session so no source
+history is rewritten. This is an implementation detail: the client-only sidebar
+projection does not archive or delete any version, and every branch remains
+available through inline switching and the tree. Child sessions record
+`parentSession`, inherit the source working directory and preset, and adopt the
+provider, model, and reasoning effort selected when the branch action is
+submitted—not the historical target turn's model settings.
 
 ## Requirements
 
@@ -30,7 +38,7 @@ preset, and target-turn model configuration.
 ## Install
 
 ```sh
-dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.4.1
+dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.4.2
 ```
 
 Restart the running DSH Web service. In a completed conversation, prompt
@@ -44,7 +52,7 @@ available for browsing the complete message tree.
 Install the new tag, then restart the service:
 
 ```sh
-dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.4.1
+dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.4.2
 ```
 
 ## Uninstall

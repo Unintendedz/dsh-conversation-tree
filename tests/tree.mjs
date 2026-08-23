@@ -1,14 +1,85 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
+import * as tree from '../src/tree.js'
 import {
   assistantMessageTurn,
   conversationTreeStats,
   findUserActionSeat,
+  logicalConversationArchiveIds,
   turnAssistantText,
   turnUserNodeKey,
   turnUserText,
 } from '../src/tree.js'
+
+test('collapses physical branch sessions into one visible logical conversation', () => {
+  const list = {
+    ids: ['other', 'root', 'older-edit', 'current-edit', 'subagent'],
+    current: 'current-edit',
+    byId: {
+      other: { id: 'other', updatedAt: 50 },
+      root: { id: 'root', updatedAt: 10 },
+      'older-edit': { id: 'older-edit', parentId: 'root', updatedAt: 20 },
+      'current-edit': { id: 'current-edit', parentId: 'root', updatedAt: 30 },
+      subagent: { id: 'subagent', parentId: 'root', origin: 'subagent', updatedAt: 40 },
+    },
+  }
+
+  assert.deepEqual(logicalConversationArchiveIds(list, ['host-archived']), [
+    'host-archived', 'root', 'older-edit',
+  ])
+
+  list.current = 'root'
+  assert.deepEqual(logicalConversationArchiveIds(list, []), ['older-edit', 'current-edit'])
+
+  list.current = 'other'
+  assert.deepEqual(logicalConversationArchiveIds(list, []), ['root', 'older-edit'])
+})
+
+test('archiving one physical branch hides its complete logical conversation', () => {
+  const list = {
+    ids: ['root', 'branch'],
+    current: undefined,
+    byId: {
+      root: { id: 'root', updatedAt: 10 },
+      branch: { id: 'branch', parentId: 'root', updatedAt: 20 },
+    },
+  }
+
+  assert.deepEqual(logicalConversationArchiveIds(list, ['branch']), ['branch', 'root'])
+})
+
+test('publishes prompt actions after an ended step whose turn never closed', () => {
+  const definition = tree.interruptedTurnActionsDefinition
+  assert.equal(typeof definition, 'object')
+
+  const turnStart = { type: 'turn/start', seq: 1, time: 1, data: { turn: 3 } }
+  const stepStart = { type: 'step/start', seq: 2, time: 2, data: { turn: 3, step: 1 } }
+  const stepEnd = { type: 'step/end', seq: 7, time: 7, data: { turn: 3, step: 1 } }
+  const turnEnd = { type: 'turn/end', seq: 8, time: 8, data: { turn: 3, reason: { kind: 'aborted' } } }
+  let state = definition.start({}, { event: turnStart })
+  state = definition.update({ state }, { event: stepStart })
+  state = definition.update({ state }, { event: stepEnd })
+
+  const context = {
+    key: 'interrupt:3', id: '3', state,
+    start: { location: { kind: 'turn', turn: { turn: 3 } } },
+    matches: [],
+  }
+  assert.deepEqual(definition.buildViewNode(context), {
+    key: 'interrupt:3',
+    kind: 'dsh-conversation-tree-interrupted-actions',
+    id: '3',
+    target: 'chat',
+    anchorSeq: 7,
+    location: { kind: 'turn', turn: { turn: 3 } },
+    visibility: 'visible',
+    data: { turn: 3 },
+  })
+
+  state = definition.update({ state }, { event: turnEnd })
+  assert.equal(definition.buildViewNode({ ...context, state }), null)
+})
 
 test('counts message forks without treating every continued message as another branch level', () => {
   const tree = {

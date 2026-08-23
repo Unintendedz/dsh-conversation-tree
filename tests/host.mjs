@@ -47,7 +47,9 @@ function harness({ cold = false } = {}) {
   }
   const sourceSession = { id: 'source', header, events }
   const sourceAgent = { id: 'source', ctx: { kind: 'source-agent' }, session: sourceSession }
-  const calls = { create: [], prompts: [], attach: [], composeFrom: [], mount: [], listeners: [] }
+  const calls = {
+    create: [], prompts: [], attach: [], composeFrom: [], mount: [], listeners: [], selectModel: [], lifecycle: [],
+  }
   const childAgent = {
     followup(message) { calls.prompts.push(message) },
     whenIdle: async () => {},
@@ -55,7 +57,7 @@ function harness({ cold = false } = {}) {
   const workspace = {
     id: 'workspace-1',
     sessionIds: ['source'],
-    async attachSession(id) { calls.attach.push(id) },
+    async attachSession(id) { calls.attach.push(id); calls.lifecycle.push(`attach:${id}`) },
   }
   const presets = {
     composedPreset: () => 'standard',
@@ -86,6 +88,18 @@ function harness({ cold = false } = {}) {
         return { agent: childAgent }
       },
     },
+    apiProxy: {
+      sessions: {
+        async selectModel(request) {
+          calls.selectModel.push(request)
+          calls.lifecycle.push(`model:${request.payload.sessionId}`)
+          return {
+            rpcId: request.rpcId,
+            result: { ok: true, value: { selected: request.payload } },
+          }
+        },
+      },
+    },
     workspaceRegistry: { list: () => [workspace] },
     get(service) { return service === 'agentPresets' ? presets : undefined },
   }
@@ -94,13 +108,16 @@ function harness({ cold = false } = {}) {
 
 test('host plugin declares the services it actually needs', () => {
   assert.equal(name, 'dsh-conversation-tree')
-  assert.deepEqual(inject, ['connection', 'agents', 'sessions', 'sessionPersistence', 'workspaceRegistry'])
+  assert.deepEqual(inject, [
+    'connection', 'agents', 'sessions', 'sessionPersistence', 'workspaceRegistry', 'apiProxy',
+  ])
 })
 
-test('edit-user creates and attaches a real child, then runs the edited prompt with target config', async () => {
+test('edit-user creates one physical child using the model selected when edit was submitted', async () => {
   const { ctx, calls, childCtx } = harness()
   const result = await createBranch(ctx, {
     sessionId: 'source', action: 'edit-user', turn: 1, text: 'Edited question',
+    modelSelection: { provider: 'cloud', model: 'model-b', reasoningEffort: 'max' },
   }, { randomUUID: () => 'child-uuid', messageUUID: () => 'message-uuid' })
 
   assert.deepEqual(result, { sessionId: 'session-child-uuid', mode: 'generate' })
@@ -109,31 +126,31 @@ test('edit-user creates and attaches a real child, then runs the edited prompt w
   assert.deepEqual(calls.create[0].meta, {
     cwd: '/workspace', parentSession: 'source', seedLength: 0, agentPreset: 'standard',
   })
-  assert.deepEqual(calls.create[0].agentOptions, { provider: 'local', model: 'model-a' })
+  assert.deepEqual(calls.create[0].agentOptions, { provider: 'cloud', model: 'model-b' })
   assert.deepEqual(calls.composeFrom, [{ childCtx, parentCtx: { kind: 'source-agent' } }])
   assert.deepEqual(calls.mount, [])
   assert.deepEqual(calls.attach, ['session-child-uuid'])
+  assert.deepEqual(calls.selectModel, [{
+    rpcId: 'dsh-conversation-tree:session-child-uuid',
+    payload: {
+      sessionId: 'session-child-uuid', provider: 'cloud', model: 'model-b', reasoningEffort: 'max',
+    },
+  }])
+  assert.deepEqual(calls.lifecycle, [
+    'model:session-child-uuid', 'attach:session-child-uuid',
+  ])
   assert.deepEqual(calls.prompts, [{
     id: 'message-uuid', role: 'user', source: { kind: 'user' },
     content: [{ type: 'text', text: 'Edited question' }],
   }])
-
-  const requestHook = calls.listeners.find(record => record.event === 'agent/request')
-  assert.ok(requestHook)
-  const routed = await requestHook.listener({}, async () => ({
-    provider: 'wrong', model: 'wrong', reasoningEffort: 'low', maxTokens: 99,
-  }))
-  assert.deepEqual(routed, {
-    provider: 'local', model: 'model-a', reasoningEffort: 'high', temperature: 0.15, maxTokens: 99,
-  })
-  await Promise.resolve()
-  assert.equal(requestHook.disposed, true)
+  assert.deepEqual(calls.listeners, [])
 })
 
 test('a cold assistant edit mounts the recorded preset and never runs the model', async () => {
   const { ctx, calls, childCtx } = harness({ cold: true })
   const result = await createBranch(ctx, {
     sessionId: 'source', action: 'edit-assistant', turn: 1, text: 'Corrected answer',
+    modelSelection: { provider: 'cloud', model: 'model-b' },
   }, { randomUUID: () => 'cold-child', messageUUID: () => 'edited-message' })
 
   assert.deepEqual(result, { sessionId: 'session-cold-child', mode: 'seed-only' })
@@ -142,22 +159,32 @@ test('a cold assistant edit mounts the recorded preset and never runs the model'
   assert.deepEqual(calls.prompts, [])
   assert.equal(calls.create[0].seed[4].data.message.content[0].text, 'Corrected answer')
   assert.equal(calls.create[0].seed[4].data.message.id, 'edited-message')
+  assert.deepEqual(calls.create[0].agentOptions, { provider: 'cloud', model: 'model-b' })
+  assert.equal(calls.selectModel[0].payload.provider, 'cloud')
 })
 
-test('a target with default reasoning clears a later UI selection during the replay turn', async () => {
+test('a current model selection without reasoning does not inherit the old effort', async () => {
   const { ctx, calls } = harness()
-  delete ctx.sessions.get('source').events[3].data.header.config.reasoningEffort
   await createBranch(ctx, {
     sessionId: 'source', action: 'edit-user', turn: 1, text: 'Edited question',
+    modelSelection: { provider: 'cloud', model: 'model-b' },
   }, { randomUUID: () => 'default-effort', messageUUID: () => 'default-effort-message' })
 
-  const requestHook = calls.listeners.find(record => record.event === 'agent/request')
-  const routed = await requestHook.listener({}, async () => ({
-    provider: 'local', model: 'model-a', reasoningEffort: 'low', maxTokens: 99,
-  }))
-  assert.deepEqual(routed, {
-    provider: 'local', model: 'model-a', temperature: 0.15, maxTokens: 99,
+  assert.deepEqual(calls.selectModel[0].payload, {
+    sessionId: 'session-default-effort', provider: 'cloud', model: 'model-b',
   })
+})
+
+test('invalid client model selections fail before creating a physical branch', async () => {
+  const { ctx, calls } = harness()
+  await assert.rejects(
+    createBranch(ctx, {
+      sessionId: 'source', action: 'regenerate', turn: 1,
+      modelSelection: { provider: '', model: 'model-b' },
+    }),
+    error => error?.code === 'invalid-model-selection',
+  )
+  assert.deepEqual(calls.create, [])
 })
 
 test('navigation inspects cold children without resuming them and returns the current message group', async () => {

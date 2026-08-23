@@ -85,18 +85,34 @@ function createHookHarness() {
   }
 }
 
+function workspaceProjection(initial = { archivedSessionIds: [] }) {
+  let snapshot = initial
+  const listeners = new Set()
+  return {
+    list: {
+      getSnapshot: () => snapshot,
+      subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
+      set(next) { snapshot = next; for (const listener of listeners) listener() },
+    },
+  }
+}
+
 test('browser artifact hands off a zero-surprise DSH client plugin', async () => {
   const { handoff, exports } = await loadBundle()
   assert.equal(handoff.id, 'dsh-conversation-tree')
   assert.equal(typeof exports.apply, 'function')
-  assert.deepEqual(Array.from(exports.inject), ['slots', 'sessions', 'locale', 'connection'])
+  assert.deepEqual(Array.from(exports.inject), [
+    'slots', 'sessions', 'workspaces', 'locale', 'connection', 'conversationEvents', 'modelDirectories',
+  ])
   assert.equal(typeof exports.conversationTreeStats, 'function')
   assert.equal(typeof exports.selectTurnActions, 'function')
+  assert.equal(typeof exports.interruptedTurnActionsDefinition, 'object')
 })
 
 test('client apply puts prompt editing on the user turn and reply actions in the assistant action strip', async () => {
   const { exports } = await loadBundle()
   const registrations = []
+  const definitions = []
   const localeCalls = []
   const sessionStore = {}
   const ctx = {
@@ -105,6 +121,11 @@ test('client apply puts prompt editing on the user turn and reply actions in the
       register(namespace, dictionaries) { localeCalls.push({ namespace, dictionaries }); return () => {} },
       bind() { return key => key },
     },
+    conversationEvents: {
+      register(definition) { definitions.push(definition); return () => {} },
+    },
+    modelDirectories: { directoryFor() { throw new Error('not used') } },
+    workspaces: workspaceProjection(),
     slots: {
       inject(_name, mount) { return mount() },
       entries(name) { return name === 'conversation.session' ? [{ store: sessionStore }] : [] },
@@ -114,7 +135,7 @@ test('client apply puts prompt editing on the user turn and reply actions in the
       },
     },
     sessions: {
-      list: { getSnapshot: () => ({ byId: {} }) },
+      list: { getSnapshot: () => ({ ids: [], byId: {} }), subscribe: () => () => {} },
       async refresh() {},
       open() {},
     },
@@ -127,7 +148,11 @@ test('client apply puts prompt editing on the user turn and reply actions in the
     'conversation.view',
     'conversation.chat.turnTail',
     'conversation.chat.assistant-actions',
+    'conversation.chat.node',
     'conversation.session.header.actions',
+  ])
+  assert.deepEqual(definitions.map(definition => definition.kind), [
+    'dsh-conversation-tree-interrupted-actions',
   ])
   assert.equal(registrations[0].options.id, 'branches')
   assert.equal(registrations[0].options.label(), 'view.tree')
@@ -135,11 +160,54 @@ test('client apply puts prompt editing on the user turn and reply actions in the
   assert.deepEqual(JSON.parse(JSON.stringify(registrations[1].options.select({
     turn: { turn: 3, status: 'closed', data: { get: key => key === 'turn-tail' ? { closing: {} } : undefined } },
   }))), { turn: 3 })
+  assert.deepEqual(JSON.parse(JSON.stringify(registrations[1].options.select({
+    turn: { turn: 4, status: 'closed', data: { get: () => undefined } },
+  }))), { turn: 4 })
   assert.equal(registrations[1].options.select({
-    turn: { turn: 4, status: 'open', data: { get: () => undefined } },
+    turn: { turn: 5, status: 'open', data: { get: () => undefined } },
   }), null)
   assert.equal(registrations[2].options.id, 'branch-actions')
   assert.equal(registrations[2].options.order, 20)
+  assert.equal(registrations[3].options.key, 'dsh-conversation-tree-interrupted-actions')
+})
+
+test('client projection exposes one sidebar row for a physical branch family without host archiving', async () => {
+  const { exports } = await loadBundle()
+  const workspaces = workspaceProjection({ items: [], archivedSessionIds: ['host-archived'] })
+  const ctx = {
+    effect(start) { return start() },
+    conversationEvents: { register: () => () => {} },
+    modelDirectories: { directoryFor() { throw new Error('not used') } },
+    workspaces,
+    locale: { register: () => () => {}, bind: () => key => key },
+    slots: {
+      inject(_name, mount) { return mount() },
+      entries: name => name === 'conversation.session' ? [{ store: {} }] : [],
+      register: () => () => {},
+    },
+    sessions: {
+      list: {
+        getSnapshot: () => ({
+          ids: ['root', 'child'],
+          current: 'child',
+          byId: {
+            root: { id: 'root', updatedAt: 1 },
+            child: { id: 'child', parentId: 'root', updatedAt: 2 },
+          },
+        }),
+        subscribe: () => () => {},
+      },
+      refresh: async () => {},
+      open() {},
+    },
+    connection: { rpc: { async call() { return { ok: true, value: {} } } } },
+  }
+
+  exports.apply(ctx)
+
+  assert.deepEqual(Array.from(workspaces.list.getSnapshot().archivedSessionIds), [
+    'host-archived', 'root',
+  ])
 })
 
 test('injected branch transport refreshes only when the pushed child is not listed yet', async () => {
@@ -149,6 +217,18 @@ test('injected branch transport refreshes only when the pushed child is not list
   const sessionStore = {}
   const ctx = {
     effect(start) { return start() },
+    conversationEvents: { register: () => () => {} },
+    modelDirectories: {
+      directoryFor(id) {
+        assert.equal(id, 'source')
+        return {
+          store: { getSnapshot: () => ({
+            current: { provider: 'cloud', model: 'model-b', reasoningEffort: 'max' },
+          }) },
+        }
+      },
+    },
+    workspaces: workspaceProjection(),
     locale: { register: () => () => {}, bind: () => key => key },
     slots: {
       inject(_name, mount) { return mount() },
@@ -156,7 +236,10 @@ test('injected branch transport refreshes only when the pushed child is not list
       register(options) { calls.push({ type: 'register', options }); return () => {} },
     },
     sessions: {
-      list: { getSnapshot: () => ({ byId: listed ? { child: { id: 'child' } } : {} }) },
+      list: {
+        getSnapshot: () => ({ ids: listed ? ['child'] : [], byId: listed ? { child: { id: 'child' } } : {} }),
+        subscribe: () => () => {},
+      },
       async refresh() { calls.push({ type: 'refresh' }); listed = true },
       open(id) { calls.push({ type: 'open', id }) },
     },
@@ -175,10 +258,13 @@ test('injected branch transport refreshes only when the pushed child is not list
   const result = await injected.createBranch({ sessionId: 'source', action: 'regenerate', turn: 2 })
   await injected.openBranch(result.value.sessionId)
 
-  assert.deepEqual(calls.filter(call => call.type !== 'register'), [
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.filter(call => call.type !== 'register'))), [
     {
       type: 'rpc', channel: '/dsh-conversation-tree', endpoint: 'branch',
-      payload: { sessionId: 'source', action: 'regenerate', turn: 2 },
+      payload: {
+        sessionId: 'source', action: 'regenerate', turn: 2,
+        modelSelection: { provider: 'cloud', model: 'model-b', reasoningEffort: 'max' },
+      },
     },
     { type: 'refresh' },
     { type: 'open', id: 'child' },
@@ -194,6 +280,9 @@ test('tree reloads navigation when a generating branch settles', async () => {
   let navigationCalls = 0
   const ctx = {
     effect(start) { return start() },
+    conversationEvents: { register: () => () => {} },
+    modelDirectories: { directoryFor() { throw new Error('not used') } },
+    workspaces: workspaceProjection(),
     locale: { register: () => () => {}, bind: () => key => key },
     slots: {
       inject(_name, mount) { return mount() },
@@ -204,7 +293,7 @@ test('tree reloads navigation when a generating branch settles', async () => {
       },
     },
     sessions: {
-      list: { getSnapshot: () => ({ byId: {} }) },
+      list: { getSnapshot: () => ({ ids: [], byId: {} }), subscribe: () => () => {} },
       async refresh() {},
       open() {},
     },
@@ -240,6 +329,9 @@ test('inline branch navigation activates Chat in the target session', async () =
   const sessionStore = {}
   const ctx = {
     effect(start) { return start() },
+    conversationEvents: { register: () => () => {} },
+    modelDirectories: { directoryFor() { throw new Error('not used') } },
+    workspaces: workspaceProjection(),
     locale: { register: () => () => {}, bind: () => key => key },
     slots: {
       inject(_name, mount) { return mount() },
@@ -250,7 +342,10 @@ test('inline branch navigation activates Chat in the target session', async () =
       },
     },
     sessions: {
-      list: { getSnapshot: () => ({ byId: { child: { id: 'child' } } }) },
+      list: {
+        getSnapshot: () => ({ ids: ['child'], byId: { child: { id: 'child' } } }),
+        subscribe: () => () => {},
+      },
       async refresh() {},
       open(id) { calls.push({ type: 'open', id }) },
     },

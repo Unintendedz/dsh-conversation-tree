@@ -4,14 +4,21 @@ import {
   assistantMessageTurn,
   conversationTreeStats,
   findUserActionSeat,
+  interruptedTurnActionsDefinition,
+  logicalConversationArchiveIds,
   turnAssistantText,
   turnUserNodeKey,
   turnUserText,
 } from './tree.js'
 
-export { conversationTreeStats } from './tree.js'
+export {
+  conversationTreeStats,
+  interruptedTurnActionsDefinition,
+  logicalConversationArchiveIds,
+} from './tree.js'
 
 const NS = 'dsh-conversation-tree'
+const logicalConversationProjection = Symbol('dsh-conversation-tree:logical-conversations')
 
 const zh = {
   'view.tree': '树',
@@ -300,8 +307,7 @@ function EditDialog({ action, initialText, busy, error, onCancel, onSubmit, t })
 
 export function selectTurnActions(owner) {
   const turn = owner?.turn
-  const closing = turn?.data?.get?.('turn-tail')?.closing
-  return turn?.status === 'closed' && closing !== null && closing !== undefined
+  return turn?.status === 'closed'
     ? { turn: turn.turn }
     : null
 }
@@ -469,6 +475,12 @@ export function UserBranchActions({ matched, sessionId, useSession, createBranch
   )
 }
 
+export function InterruptedUserBranchActions({ node, useSession, ...props }) {
+  const running = useSession(snapshot => snapshot.running)
+  if (running) return null
+  return <UserBranchActions matched={{ turn: node.data.turn }} useSession={useSession} {...props} />
+}
+
 export function AssistantBranchActions({ messageId, sessionId, useSession, createBranch, loadNavigation, openBranch, t }) {
   const turn = useSession(snapshot => assistantMessageTurn(snapshot, messageId))
   const userText = useSession(snapshot => turnUserText(snapshot, turn))
@@ -519,13 +531,62 @@ function ChatNavigationGuard({ enterChat }) {
   return null
 }
 
-export const inject = ['slots', 'sessions', 'locale', 'connection']
+function sameIds(left, right) {
+  return left.length === right.length && left.every((id, index) => id === right[index])
+}
+
+function installLogicalConversationProjection(ctx) {
+  const project = () => {
+    const sessions = ctx.sessions.list.getSnapshot()
+    const workspace = ctx.workspaces.list.getSnapshot()
+    const prior = workspace[logicalConversationProjection]
+    const hostArchivedIds = prior?.hostArchivedIds ?? workspace.archivedSessionIds ?? []
+    const archivedSessionIds = logicalConversationArchiveIds(sessions, hostArchivedIds)
+    if (sameIds(archivedSessionIds, workspace.archivedSessionIds ?? [])) return
+    const next = { ...workspace, archivedSessionIds }
+    Object.defineProperty(next, logicalConversationProjection, {
+      value: { hostArchivedIds: [...hostArchivedIds] },
+    })
+    ctx.workspaces.list.set(next)
+  }
+  const disposeSessions = ctx.sessions.list.subscribe(project)
+  const disposeWorkspaces = ctx.workspaces.list.subscribe(project)
+  project()
+  return () => {
+    disposeSessions()
+    disposeWorkspaces()
+  }
+}
+
+function plainModelSelection(selection) {
+  if (typeof selection?.provider !== 'string' || selection.provider === ''
+    || typeof selection?.model !== 'string' || selection.model === '') {
+    throw new Error('the current session has no valid model selection')
+  }
+  return {
+    provider: selection.provider,
+    model: selection.model,
+    ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort }),
+  }
+}
+
+async function currentModelSelection(ctx, sessionId) {
+  const directory = ctx.modelDirectories.directoryFor(sessionId)
+  const current = directory.store.getSnapshot().current
+  return plainModelSelection(current ?? (await directory.load()).current)
+}
+
+export const inject = [
+  'slots', 'sessions', 'workspaces', 'locale', 'connection', 'conversationEvents', 'modelDirectories',
+]
 
 export function apply(ctx) {
   const t = ctx.locale.bind(NS)
   const navigationCache = new Map()
   let pendingChatSession = null
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-conversation-tree: dictionaries')
+  ctx.effect(() => installLogicalConversationProjection(ctx), 'dsh-conversation-tree: logical conversations')
+  ctx.conversationEvents.register(interruptedTurnActionsDefinition)
   const openBranch = async sessionId => {
     if (ctx.sessions.list.getSnapshot().byId[sessionId] === undefined) await ctx.sessions.refresh()
     if (ctx.sessions.list.getSnapshot().byId[sessionId] === undefined) {
@@ -535,7 +596,13 @@ export function apply(ctx) {
     ctx.sessions.open(sessionId)
   }
   const createBranch = async (payload, signal) => {
-    const result = await ctx.connection.rpc.call('/dsh-conversation-tree', 'branch', payload, signal)
+    const modelSelection = await currentModelSelection(ctx, payload.sessionId)
+    const result = await ctx.connection.rpc.call(
+      '/dsh-conversation-tree',
+      'branch',
+      { ...payload, modelSelection },
+      signal,
+    )
     if (result?.ok) navigationCache.clear()
     return result
   }
@@ -571,6 +638,12 @@ export function apply(ctx) {
     locale: NS,
     inject: injectBranch,
   }, AssistantBranchActions))
+  ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
+    name: 'conversation.chat.node',
+    key: interruptedTurnActionsDefinition.kind,
+    locale: NS,
+    inject: injectBranch,
+  }, InterruptedUserBranchActions))
   ctx.slots.inject('conversation.session.header.actions', () => {
     const store = ctx.slots.entries('conversation.session').find(entry => entry.store !== undefined)?.store
     if (store === undefined) throw new Error('dsh-conversation-tree could not find the conversation session store')
