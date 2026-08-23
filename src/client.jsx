@@ -133,7 +133,7 @@ function Icon({ kind }) {
   return <svg className={kind === 'previous' || kind === 'next' ? 'ct-icon ct-chevron' : 'ct-icon'} viewBox="0 0 18 18" aria-hidden="true">{paths}</svg>
 }
 
-function useConversationTree(loadNavigation, sessionId) {
+function useConversationTree(loadNavigation, sessionId, running) {
   const [state, setState] = useState({ status: 'loading', tree: null, error: null })
   useEffect(() => {
     let current = true
@@ -149,7 +149,7 @@ function useConversationTree(loadNavigation, sessionId) {
       if (current) setState({ status: 'error', tree: null, error: cause instanceof Error ? cause.message : String(cause) })
     })
     return () => { current = false }
-  }, [loadNavigation, sessionId])
+  }, [loadNavigation, running, sessionId])
   return state
 }
 
@@ -199,8 +199,9 @@ function MessageNode({ node, currentId, openSession, t }) {
   )
 }
 
-export function ConversationTreeView({ sessionId, loadNavigation, openSession, t }) {
-  const { status, tree, error } = useConversationTree(loadNavigation, sessionId)
+export function ConversationTreeView({ sessionId, useSession, loadNavigation, openSession, t }) {
+  const running = useSession(snapshot => snapshot.running)
+  const { status, tree, error } = useConversationTree(loadNavigation, sessionId, running)
   const stats = useMemo(() => conversationTreeStats(tree), [tree])
   if (status !== 'ready' || tree === null || tree.children.length === 0) {
     const failed = status === 'error'
@@ -311,7 +312,7 @@ function resultError(result) {
     : 'unknown error'
 }
 
-function useBranchNavigation(loadNavigation, sessionId, turn, role) {
+function useBranchNavigation(loadNavigation, sessionId, turn, role, running) {
   const [all, setAll] = useState(null)
   useEffect(() => {
     let current = true
@@ -321,7 +322,7 @@ function useBranchNavigation(loadNavigation, sessionId, turn, role) {
       if (current && result?.ok) setAll(result.value)
     })
     return () => { current = false }
-  }, [loadNavigation, role, sessionId, turn])
+  }, [loadNavigation, role, running, sessionId, turn])
   return all?.[role]?.[turn] ?? null
 }
 
@@ -423,7 +424,8 @@ export function UserBranchActions({ matched, sessionId, useSession, createBranch
   const turn = matched.turn
   const userText = useSession(snapshot => turnUserText(snapshot, turn))
   const userNodeKey = useSession(snapshot => turnUserNodeKey(snapshot, turn))
-  const navigation = useBranchNavigation(loadNavigation, sessionId, turn, 'user')
+  const running = useSession(snapshot => snapshot.running)
+  const navigation = useBranchNavigation(loadNavigation, sessionId, turn, 'user', running)
   const [seat, setSeat] = useState(null)
   const [dialog, setDialog] = useState(null)
   const mutation = useBranchMutation({ sessionId, turn, createBranch, openBranch, t })
@@ -471,7 +473,8 @@ export function AssistantBranchActions({ messageId, sessionId, useSession, creat
   const turn = useSession(snapshot => assistantMessageTurn(snapshot, messageId))
   const userText = useSession(snapshot => turnUserText(snapshot, turn))
   const assistantText = useSession(snapshot => turnAssistantText(snapshot, turn))
-  const navigation = useBranchNavigation(loadNavigation, sessionId, turn, 'assistant')
+  const running = useSession(snapshot => snapshot.running)
+  const navigation = useBranchNavigation(loadNavigation, sessionId, turn, 'assistant', running)
   const [dialog, setDialog] = useState(null)
   const mutation = useBranchMutation({ sessionId, turn, createBranch, openBranch, t })
 
@@ -511,17 +514,24 @@ export function AssistantBranchActions({ messageId, sessionId, useSession, creat
   )
 }
 
+function ChatNavigationGuard({ enterChat }) {
+  useEffect(() => { enterChat() }, [enterChat])
+  return null
+}
+
 export const inject = ['slots', 'sessions', 'locale', 'connection']
 
 export function apply(ctx) {
   const t = ctx.locale.bind(NS)
   const navigationCache = new Map()
+  let pendingChatSession = null
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-conversation-tree: dictionaries')
   const openBranch = async sessionId => {
     if (ctx.sessions.list.getSnapshot().byId[sessionId] === undefined) await ctx.sessions.refresh()
     if (ctx.sessions.list.getSnapshot().byId[sessionId] === undefined) {
       throw new Error(`new branch "${sessionId}" is not available in the session list`)
     }
+    pendingChatSession = sessionId
     ctx.sessions.open(sessionId)
   }
   const createBranch = async (payload, signal) => {
@@ -533,9 +543,8 @@ export function apply(ctx) {
     const cached = navigationCache.get(sessionId)
     if (cached !== undefined) return cached
     const request = ctx.connection.rpc.call('/dsh-conversation-tree', 'navigation', { sessionId })
-      .then(result => {
-        if (!result?.ok) navigationCache.delete(sessionId)
-        return result
+      .finally(() => {
+        if (navigationCache.get(sessionId) === request) navigationCache.delete(sessionId)
       })
     navigationCache.set(sessionId, request)
     return request
@@ -562,4 +571,20 @@ export function apply(ctx) {
     locale: NS,
     inject: injectBranch,
   }, AssistantBranchActions))
+  ctx.slots.inject('conversation.session.header.actions', () => {
+    const store = ctx.slots.entries('conversation.session').find(entry => entry.store !== undefined)?.store
+    if (store === undefined) throw new Error('dsh-conversation-tree could not find the conversation session store')
+    return ctx.slots.register({
+      name: 'conversation.session.header.actions',
+      id: 'branch-chat-navigation',
+      store,
+      inject: (sessionId, actions) => ({
+        enterChat: () => {
+          if (pendingChatSession !== sessionId) return
+          pendingChatSession = null
+          actions.setView('chat')
+        },
+      }),
+    }, ChatNavigationGuard)
+  })
 }

@@ -20,7 +20,7 @@
 ## 安装
 
 ```sh
-dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.4.0
+dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.4.1
 ```
 
 随后重启正在运行的 DSH Web 服务。进入任意已完成的对话后，编辑提问会出现在用户消息下方，重新生成和编辑回答会出现在 AI 回复下方；有多个版本的消息会在创建分支按钮右侧显示内联分支计数器。顶部的 **树** 页签用于浏览共享前缀只出现一次的完整消息树。
@@ -30,7 +30,7 @@ dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.4.0
 安装新版本 tag 后重启服务：
 
 ```sh
-dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.4.0
+dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.4.1
 ```
 
 ## 卸载

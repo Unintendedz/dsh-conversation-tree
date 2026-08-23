@@ -30,7 +30,7 @@ preset, and target-turn model configuration.
 ## Install
 
 ```sh
-dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.4.0
+dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.4.1
 ```
 
 Restart the running DSH Web service. In a completed conversation, prompt
@@ -44,7 +44,7 @@ available for browsing the complete message tree.
 Install the new tag, then restart the service:
 
 ```sh
-dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.4.0
+dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.4.1
 ```
 
 ## Uninstall
