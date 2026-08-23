@@ -13,7 +13,7 @@ await build({
   external: ['react', 'react-dom', 'react/jsx-runtime'],
   legalComments: 'none',
   banner: {
-    js: 'window.__ModuleLoader__.load({id:"conversation-tree",factory:(require)=>{var module={exports:{}};var exports=module.exports;',
+    js: 'window.__ModuleLoader__.load({id:"dsh-conversation-tree",factory:(require)=>{var module={exports:{}};var exports=module.exports;',
   },
   footer: {
     js: 'return module.exports;}});',

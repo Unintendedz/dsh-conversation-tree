@@ -93,7 +93,7 @@ function harness({ cold = false } = {}) {
 }
 
 test('host plugin declares the services it actually needs', () => {
-  assert.equal(name, 'conversation-tree')
+  assert.equal(name, 'dsh-conversation-tree')
   assert.deepEqual(inject, ['connection', 'agents', 'sessions', 'sessionPersistence', 'workspaceRegistry'])
 })
 
@@ -214,10 +214,10 @@ test('apply exposes one trusted-host RPC and maps input errors to bad-request re
   apply(ctx)
 
   assert.deepEqual({ channel: route.channel, options: route.options }, {
-    channel: '/conversation-tree', options: { authority: 'trusted-host' },
+    channel: '/dsh-conversation-tree', options: { authority: 'trusted-host' },
   })
   assert.deepEqual(await route.handler('unknown', {}), {
     ok: false,
-    error: { code: 'bad-request', message: 'unknown conversation-tree endpoint "unknown"', details: {} },
+    error: { code: 'bad-request', message: 'unknown dsh-conversation-tree endpoint "unknown"', details: {} },
   })
 })

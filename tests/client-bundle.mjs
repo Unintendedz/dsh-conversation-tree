@@ -23,7 +23,7 @@ async function loadBundle() {
     setTimeout,
     clearTimeout,
   }
-  vm.runInNewContext(code, context, { filename: 'conversation-tree/client.js' })
+  vm.runInNewContext(code, context, { filename: 'dsh-conversation-tree/client.js' })
   assert.ok(handoff)
   const exports = handoff.factory((id) => {
     if (id === 'react') return react
@@ -38,7 +38,7 @@ async function loadBundle() {
 
 test('browser artifact hands off a zero-surprise DSH client plugin', async () => {
   const { handoff, exports } = await loadBundle()
-  assert.equal(handoff.id, 'conversation-tree')
+  assert.equal(handoff.id, 'dsh-conversation-tree')
   assert.equal(typeof exports.apply, 'function')
   assert.deepEqual(Array.from(exports.inject), ['slots', 'sessions', 'locale', 'connection'])
   assert.equal(typeof exports.buildConversationTree, 'function')
@@ -71,7 +71,7 @@ test('client apply puts prompt editing on the user turn and reply actions in the
   }
   exports.apply(ctx)
 
-  assert.equal(localeCalls[0].namespace, 'conversation-tree')
+  assert.equal(localeCalls[0].namespace, 'dsh-conversation-tree')
   assert.deepEqual(registrations.map(row => row.options.name), [
     'conversation.view',
     'conversation.chat.turnTail',
@@ -122,7 +122,7 @@ test('injected branch transport refreshes only when the pushed child is not list
 
   assert.deepEqual(calls.filter(call => call.type !== 'register'), [
     {
-      type: 'rpc', channel: '/conversation-tree', endpoint: 'branch',
+      type: 'rpc', channel: '/dsh-conversation-tree', endpoint: 'branch',
       payload: { sessionId: 'source', action: 'regenerate', turn: 2 },
     },
     { type: 'refresh' },

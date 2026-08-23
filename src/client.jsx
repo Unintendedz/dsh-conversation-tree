@@ -12,7 +12,7 @@ import {
 
 export { buildConversationTree } from './tree.js'
 
-const NS = 'conversation-tree'
+const NS = 'dsh-conversation-tree'
 
 const zh = {
   'view.tree': '树',
@@ -105,7 +105,7 @@ const css = `
 
 function installStyles() {
   if (typeof document === 'undefined') return
-  const id = 'conversation-tree/client.css'
+  const id = 'dsh-conversation-tree/client.css'
   if (document.querySelector(`style[data-plugin-css="${id}"]`) !== null) return
   const tag = document.createElement('style')
   tag.setAttribute('data-plugin-css', id)
@@ -487,7 +487,7 @@ export const inject = ['slots', 'sessions', 'locale', 'connection']
 export function apply(ctx) {
   const t = ctx.locale.bind(NS)
   const navigationCache = new Map()
-  ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'conversation-tree: dictionaries')
+  ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-conversation-tree: dictionaries')
   const openBranch = async sessionId => {
     if (ctx.sessions.list.getSnapshot().byId[sessionId] === undefined) await ctx.sessions.refresh()
     if (ctx.sessions.list.getSnapshot().byId[sessionId] === undefined) {
@@ -496,14 +496,14 @@ export function apply(ctx) {
     ctx.sessions.open(sessionId)
   }
   const createBranch = async (payload, signal) => {
-    const result = await ctx.connection.rpc.call('/conversation-tree', 'branch', payload, signal)
+    const result = await ctx.connection.rpc.call('/dsh-conversation-tree', 'branch', payload, signal)
     if (result?.ok) navigationCache.clear()
     return result
   }
   const loadNavigation = sessionId => {
     const cached = navigationCache.get(sessionId)
     if (cached !== undefined) return cached
-    const request = ctx.connection.rpc.call('/conversation-tree', 'navigation', { sessionId })
+    const request = ctx.connection.rpc.call('/dsh-conversation-tree', 'navigation', { sessionId })
       .then(result => {
         if (!result?.ok) navigationCache.delete(sessionId)
         return result

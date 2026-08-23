@@ -1,6 +1,6 @@
 {
-  "name": "conversation-tree",
-  "version": "0.2.0",
+  "name": "dsh-conversation-tree",
+  "version": "0.3.0",
   "description": "DSH web plugin for immutable regenerate/edit branches and a whole-conversation tree view",
   "main": "lib/index.js",
   "scripts": {
@@ -33,17 +33,17 @@
   "author": "Unintended",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Unintendedz/conversation-tree.git"
+    "url": "git+https://github.com/Unintendedz/dsh-conversation-tree.git"
   },
-  "homepage": "https://github.com/Unintendedz/conversation-tree#readme",
+  "homepage": "https://github.com/Unintendedz/dsh-conversation-tree#readme",
   "bugs": {
-    "url": "https://github.com/Unintendedz/conversation-tree/issues"
+    "url": "https://github.com/Unintendedz/dsh-conversation-tree/issues"
   },
   "keywords": [
     "deepseek-harness",
     "dsh",
     "plugin",
-    "conversation-tree",
+    "dsh-conversation-tree",
     "branching"
   ]
 }
