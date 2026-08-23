@@ -2,7 +2,7 @@
 
 English | [中文](./README.zh.md)
 
-A DSH Web plugin for immutable conversation branches and whole-tree browsing:
+A DSH Web plugin for immutable conversation branches and message-level tree browsing:
 
 - **Regenerate**: create a child session immediately before the selected turn
   and run the original user prompt again.
@@ -14,8 +14,9 @@ A DSH Web plugin for immutable conversation branches and whole-tree browsing:
 - **Inline switching**: show `‹ 2 / 5 ›` beside any branched user message or
   assistant reply. In the assistant action row, the switcher sits immediately
   after DSH's native create-branch action.
-- **Tree view**: browse every ordinary branch of the current conversation on
-  one page and open any session by selecting its node.
+- **Message tree**: shared history appears once, while edited prompts and
+  regenerated or edited replies fork at the exact message they replace. Select
+  any message path to open its backing session.
 
 Every action creates a new session; the source session is never modified.
 Child sessions record `parentSession` and inherit the source working directory,
@@ -29,21 +30,21 @@ preset, and target-turn model configuration.
 ## Install
 
 ```sh
-dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.3.0
+dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.4.0
 ```
 
 Restart the running DSH Web service. In a completed conversation, prompt
 editing appears below the user message; regenerate and reply editing appear
 below the assistant reply. Messages with multiple versions receive an inline
 branch counter after the native create-branch action. The **Tree** tab remains
-available for browsing the complete conversation tree.
+available for browsing the complete message tree.
 
 ## Update
 
 Install the new tag, then restart the service:
 
 ```sh
-dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.3.0
+dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.4.0
 ```
 
 ## Uninstall
@@ -64,6 +65,9 @@ The host entry point is `lib/index.js`; browser sources live in
 `src/client.jsx` and `src/tree.js`. `npm run build` uses the pinned esbuild
 version to generate `lib/client.js`.
 
-The tree view includes ordinary top-level sessions only and deliberately
-excludes DSH subagent sessions. Broken parent links and cycles are truncated
-safely instead of blocking the page.
+The tree view reconstructs each durable fork from the child session's parent,
+seed, and conversation events. Linear history stays in one lane; indentation
+increases only at real fork points, so long conversations remain readable.
+Ordinary sessions are included and DSH subagent sessions are deliberately
+excluded. Broken parent links and cycles are bounded instead of blocking the
+page.

@@ -191,10 +191,14 @@ test('navigation inspects cold children without resuming them and returns the cu
     },
   }
 
-  assert.deepEqual(await branchNavigation(ctx, { sessionId: 'source' }), {
+  const navigation = await branchNavigation(ctx, { sessionId: 'source' })
+  assert.deepEqual({ user: navigation.user, assistant: navigation.assistant }, {
     user: {},
     assistant: { 1: { ids: ['source', 'regen'], index: 0 } },
   })
+  assert.equal(navigation.tree.currentId, 'source')
+  assert.deepEqual(navigation.tree.sessionIds, ['source', 'regen'])
+  assert.equal(navigation.tree.children[0].text, 'Original question')
   assert.equal(inspected, 1)
 })
 

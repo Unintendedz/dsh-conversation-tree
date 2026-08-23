@@ -1,7 +1,7 @@
 {
   "name": "dsh-conversation-tree",
-  "version": "0.3.0",
-  "description": "DSH web plugin for immutable regenerate/edit branches and a whole-conversation tree view",
+  "version": "0.4.0",
+  "description": "DSH web plugin for immutable regenerate/edit branches, inline switching, and a message-level conversation tree",
   "main": "lib/index.js",
   "scripts": {
     "test": "npm run build && node --test tests/*.mjs",

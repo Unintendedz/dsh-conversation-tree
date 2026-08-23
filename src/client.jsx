@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   assistantMessageTurn,
-  buildConversationTree,
   conversationTreeStats,
   findUserActionSeat,
   turnAssistantText,
@@ -10,25 +9,29 @@ import {
   turnUserText,
 } from './tree.js'
 
-export { buildConversationTree } from './tree.js'
+export { conversationTreeStats } from './tree.js'
 
 const NS = 'dsh-conversation-tree'
 
 const zh = {
   'view.tree': '树',
   'tree.title': '对话分支树',
-  'tree.description': '每次重新生成或编辑都会保留原对话，并在这里长出一条新分支。',
-  'tree.emptyTitle': '这条会话不在普通分支树中',
-  'tree.emptyBody': '子代理会话使用单独的层级导航。',
-  'tree.nodes': '{count} 个会话',
-  'tree.branches': '{count} 条分支',
-  'tree.depth': '{count} 层',
-  'tree.open': '打开会话：{title}',
-  'tree.root': '根会话',
-  'tree.child': '分支',
-  'status.current': '当前',
-  'status.running': '生成中',
-  'status.ready': '已保存',
+  'tree.description': '共享历史只显示一次；编辑或重新生成会在对应的提问或回答处分叉。',
+  'tree.emptyTitle': '暂无可显示的消息树',
+  'tree.emptyBody': '这条会话还没有普通对话消息，或属于子代理会话。',
+  'tree.loading': '正在读取对话树…',
+  'tree.error': '无法读取对话树：{message}',
+  'tree.sessions': '{count} 个会话版本',
+  'tree.messages': '{count} 条消息',
+  'tree.forks': '{count} 个分叉点',
+  'tree.open': '打开{role}所在的会话：{text}',
+  'tree.turn': '第 {count} 轮',
+  'tree.versions': '{count} 个后续版本',
+  'message.user': '提问',
+  'message.assistant': '回答',
+  'message.nonText': '非文本消息',
+  'status.current': '当前路径',
+  'status.currentBranch': '当前会话',
   'action.regenerate': '重新生成',
   'action.editUser': '编辑提问',
   'action.editAssistant': '编辑回答',
@@ -51,18 +54,22 @@ const zh = {
 const en = {
   'view.tree': 'Tree',
   'tree.title': 'Conversation branches',
-  'tree.description': 'Every regenerate or edit keeps the original conversation and grows a new branch here.',
-  'tree.emptyTitle': 'This session is outside the ordinary branch tree',
-  'tree.emptyBody': 'Subagent sessions use their own lineage navigation.',
-  'tree.nodes': '{count} sessions',
-  'tree.branches': '{count} branches',
-  'tree.depth': '{count} levels',
-  'tree.open': 'Open session: {title}',
-  'tree.root': 'Root session',
-  'tree.child': 'Branch',
-  'status.current': 'Current',
-  'status.running': 'Generating',
-  'status.ready': 'Saved',
+  'tree.description': 'Shared history appears once; edits and regenerations fork at the exact prompt or reply they replace.',
+  'tree.emptyTitle': 'No message tree to display',
+  'tree.emptyBody': 'This session has no ordinary conversation messages yet, or it belongs to a subagent.',
+  'tree.loading': 'Loading conversation tree…',
+  'tree.error': 'Could not load the conversation tree: {message}',
+  'tree.sessions': '{count} conversation versions',
+  'tree.messages': '{count} messages',
+  'tree.forks': '{count} fork points',
+  'tree.open': 'Open the session containing this {role}: {text}',
+  'tree.turn': 'Turn {count}',
+  'tree.versions': '{count} next versions',
+  'message.user': 'Prompt',
+  'message.assistant': 'Reply',
+  'message.nonText': 'Non-text message',
+  'status.current': 'Current path',
+  'status.currentBranch': 'Current conversation',
   'action.regenerate': 'Regenerate',
   'action.editUser': 'Edit prompt',
   'action.editAssistant': 'Edit reply',
@@ -88,19 +95,16 @@ const css = `
 .ct-eyebrow{display:flex;align-items:center;gap:8px;margin:0 0 7px;color:var(--dsw-alias-state-business-primary);font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase}
 .ct-title{margin:0;color:var(--dsw-alias-label-primary);font-size:24px;line-height:32px;font-weight:650}.ct-description{max-width:680px;margin:7px 0 0;color:var(--dsw-alias-label-secondary);font-size:14px;line-height:22px}
 .ct-stats{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 0;padding:0;list-style:none}.ct-stat{padding:4px 9px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;font-variant-numeric:tabular-nums}
-.ct-treeWrap{max-width:920px;margin:0 auto}.ct-tree,.ct-children{margin:0;padding:0;list-style:none}.ct-children{position:relative;margin:10px 0 0 23px;padding-left:24px}.ct-children:before{position:absolute;top:-10px;bottom:20px;left:7px;width:1px;background:var(--dsw-alias-border-l2);content:""}
-.ct-item{position:relative;margin:0 0 10px}.ct-children>.ct-item:before{position:absolute;top:24px;left:-16px;width:16px;height:1px;background:var(--dsw-alias-border-l2);content:""}
-.ct-node{display:grid;width:100%;grid-template-columns:minmax(0,1fr) auto;gap:10px 16px;align-items:center;padding:12px 14px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;color:inherit;background:transparent;text-align:left;cursor:pointer;transition:border-color .16s ease,background .16s ease,transform .16s ease}
-.ct-node:hover{border-color:var(--dsw-alias-border-l3);background:var(--dsw-alias-interactive-bg-hover);transform:translateY(-1px)}.ct-node:focus-visible,.ct-inlineButton:focus-visible,.ct-branchButton:focus-visible,.ct-dialogButton:focus-visible,.ct-dialogText:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
-.ct-node[data-current=true]{border-color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-bg-module-platform);box-shadow:inset 3px 0 0 var(--dsw-alias-state-business-primary)}
-.ct-nodeMain{min-width:0}.ct-nodeLabel{display:flex;align-items:center;gap:8px;min-width:0}.ct-nodeTitle{overflow:hidden;color:var(--dsw-alias-label-primary);font-size:14px;line-height:20px;font-weight:560;text-overflow:ellipsis;white-space:nowrap}.ct-nodeKind{flex:none;color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px}
-.ct-nodeMeta{display:flex;flex-wrap:wrap;gap:6px 10px;margin-top:3px;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}.ct-nodeId{max-width:260px;overflow:hidden;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;text-overflow:ellipsis;white-space:nowrap}.ct-status{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;color:var(--dsw-alias-label-tertiary);font-size:12px}.ct-statusDot{width:7px;height:7px;border-radius:50%;background:var(--dsw-alias-label-caption)}.ct-status[data-state=running] .ct-statusDot{background:var(--dsw-alias-state-warn-primary)}.ct-status[data-state=current] .ct-statusDot{background:var(--dsw-alias-state-business-primary)}
+.ct-treeWrap{max-width:920px;min-width:0;margin:0 auto;overflow:hidden}.ct-messageTree,.ct-messageChildren{min-width:0;margin:0;padding:0;list-style:none}.ct-messageTree[data-fork=true]{position:relative;padding-left:24px}.ct-messageTree[data-fork=true]:before{position:absolute;top:28px;bottom:28px;left:7px;width:1px;background:var(--dsw-alias-border-l2);content:""}.ct-messageTree[data-fork=true]>.ct-messageItem:before{position:absolute;top:28px;left:-16px;width:16px;height:1px;background:var(--dsw-alias-border-l2);content:""}
+.ct-messageItem{position:relative;min-width:0;margin:0 0 8px}.ct-messageChildren{margin-top:8px}.ct-messageChildren[data-fork=false]>.ct-messageItem:before{position:absolute;top:-8px;left:20px;width:1px;height:8px;background:var(--dsw-alias-border-l2);content:""}.ct-messageChildren[data-fork=true]{position:relative;margin-left:18px;padding-left:24px}.ct-messageChildren[data-fork=true]:before{position:absolute;top:-8px;bottom:28px;left:7px;width:1px;background:var(--dsw-alias-border-l2);content:""}.ct-messageChildren[data-fork=true]>.ct-messageItem:before{position:absolute;top:28px;left:-16px;width:16px;height:1px;background:var(--dsw-alias-border-l2);content:""}
+.ct-message{display:grid;width:100%;min-width:0;min-height:56px;grid-template-columns:minmax(0,1fr);gap:6px;padding:11px 13px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;color:inherit;background:transparent;text-align:left;cursor:pointer;content-visibility:auto;contain-intrinsic-size:auto 72px;transition:border-color .16s ease,background .16s ease,box-shadow .16s ease}.ct-message:hover{border-color:var(--dsw-alias-border-l3);background:var(--dsw-alias-interactive-bg-hover)}.ct-message:focus-visible,.ct-inlineButton:focus-visible,.ct-branchButton:focus-visible,.ct-dialogButton:focus-visible,.ct-dialogText:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}.ct-message[data-current-path=true]{background:var(--dsw-alias-bg-module-platform);box-shadow:inset 3px 0 0 var(--dsw-alias-state-business-primary)}.ct-message[data-current-terminal=true]{border-color:var(--dsw-alias-state-business-primary)}
+.ct-messageHeader{display:flex;min-width:0;flex-wrap:wrap;align-items:center;gap:5px 8px}.ct-messageRole{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;font-weight:650}.ct-messageRole[data-role=user]{color:var(--dsw-alias-state-business-primary)}.ct-turn{color:var(--dsw-alias-label-caption);font-size:11px;line-height:18px;font-variant-numeric:tabular-nums}.ct-pill{display:inline-flex;align-items:center;min-height:20px;padding:1px 7px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;white-space:nowrap}.ct-pill[data-current=true]{border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-state-business-primary)}.ct-messageText{display:-webkit-box;min-width:0;overflow:hidden;color:var(--dsw-alias-label-primary);font-size:14px;line-height:21px;overflow-wrap:anywhere;white-space:pre-wrap;-webkit-box-orient:vertical;-webkit-line-clamp:3}.ct-message[data-current-path=false] .ct-messageText{color:var(--dsw-alias-label-secondary)}
 .ct-empty{max-width:680px;margin:48px auto;padding:22px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;text-align:center}.ct-empty h2{margin:0 0 6px;font-size:16px}.ct-empty p{margin:0;color:var(--dsw-alias-label-secondary);font-size:13px}
 .ct-actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:3px 0 5px}.ct-action{display:inline-flex;min-height:30px;align-items:center;gap:5px;padding:4px 8px;border:0;border-radius:6px;color:var(--dsw-alias-label-tertiary);background:transparent;font:inherit;font-size:12px;line-height:18px;cursor:pointer;transition:color .15s ease,background .15s ease}.ct-action:hover:not(:disabled){color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.ct-action:disabled{opacity:.48;cursor:not-allowed}.ct-icon{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.ct-working{margin-left:4px;color:var(--dsw-alias-label-tertiary);font-size:11px}.ct-error{flex-basis:100%;margin:2px 0 0;color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:18px}
 .ct-inlineButton,.ct-branchButton{display:inline-flex;width:28px;height:28px;flex:none;align-items:center;justify-content:center;padding:0;border:0;border-radius:6px;color:var(--dsw-alias-label-tertiary);background:transparent;font:inherit;cursor:pointer;transition:color .15s ease,background .15s ease}.ct-inlineButton:hover:not(:disabled),.ct-branchButton:hover:not(:disabled){color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.ct-inlineButton:disabled,.ct-branchButton:disabled{opacity:.38;cursor:not-allowed}.ct-branchNav{order:1;display:inline-flex;height:28px;align-items:center;gap:1px;margin-inline:2px;color:var(--dsw-alias-label-tertiary)}.ct-branchCounter{min-width:34px;text-align:center;font-size:11px;line-height:18px;font-variant-numeric:tabular-nums;white-space:nowrap}.ct-branchButton{width:24px}.ct-chevron{width:13px;height:13px}.ct-inlineStatus{margin-inline:3px;color:var(--dsw-alias-label-tertiary);font-size:11px;white-space:nowrap}.ct-inlineError{max-width:240px;overflow:hidden;margin-inline:3px;color:var(--dsw-alias-state-error-primary);font-size:11px;text-overflow:ellipsis;white-space:nowrap}
 .ct-overlay{position:fixed;inset:0;z-index:1200;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(0,0,0,.46)}.ct-dialog{width:min(620px,100%);max-height:min(720px,calc(100vh - 40px));overflow:auto;padding:20px;border:1px solid var(--dsw-alias-border-l2-darkmode-thin,var(--dsw-alias-border-l2));border-radius:12px;color:var(--dsw-alias-label-primary);background:var(--dsw-specific-menu,var(--dsw-alias-bg-base));box-shadow:var(--dsw-shadow-lv3)}.ct-dialogTitle{margin:0;font-size:17px;line-height:24px}.ct-dialogHelp{margin:5px 0 18px;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px}.ct-dialogLabel{display:block;margin:0 0 7px;color:var(--dsw-alias-label-secondary);font-size:12px;font-weight:600}.ct-dialogText{display:block;width:100%;min-height:220px;resize:vertical;padding:12px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;color:var(--dsw-alias-label-primary);background:var(--dsw-specific-input-major,var(--dsw-alias-bg-base));font:inherit;font-size:14px;line-height:22px}.ct-dialogActions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}.ct-dialogButton{min-height:36px;padding:7px 13px;border:1px solid var(--dsw-alias-border-l2);border-radius:7px;color:var(--dsw-alias-label-primary);background:transparent;font:inherit;font-size:13px;cursor:pointer}.ct-dialogButton:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}.ct-dialogButton[data-primary=true]{border-color:var(--dsw-alias-state-business-primary);color:#fff;background:var(--dsw-alias-state-business-primary)}.ct-dialogButton[data-primary=true]:hover:not(:disabled){filter:brightness(1.08)}.ct-dialogButton:disabled{opacity:.5;cursor:not-allowed}
-@media(max-width:600px){.ct-page{padding:18px 12px 36px}.ct-title{font-size:20px;line-height:28px}.ct-children{margin-left:10px;padding-left:16px}.ct-children:before{left:4px}.ct-children>.ct-item:before{left:-12px;width:12px}.ct-node{grid-template-columns:1fr;padding:11px}.ct-status{justify-self:start}.ct-inlineButton,.ct-branchButton{width:40px;height:40px}.ct-branchNav{height:40px}.ct-dialogButton{min-height:44px}.ct-dialog{padding:16px}.ct-dialogText{min-height:180px}}
-@media(prefers-reduced-motion:reduce){.ct-node,.ct-inlineButton,.ct-branchButton{transition:none}.ct-node:hover{transform:none}}
+@media(max-width:600px){.ct-page{padding:18px 12px 36px}.ct-title{font-size:20px;line-height:28px}.ct-messageTree[data-fork=true],.ct-messageChildren[data-fork=true]{padding-left:16px}.ct-messageChildren[data-fork=true]{margin-left:8px}.ct-messageTree[data-fork=true]>.ct-messageItem:before,.ct-messageChildren[data-fork=true]>.ct-messageItem:before{left:-8px;width:8px}.ct-message{padding:10px}.ct-inlineButton,.ct-branchButton{width:40px;height:40px}.ct-branchNav{height:40px}.ct-dialogButton{min-height:44px}.ct-dialog{padding:16px}.ct-dialogText{min-height:180px}}
+@media(prefers-reduced-motion:reduce){.ct-message,.ct-inlineButton,.ct-branchButton{transition:none}}
 `
 
 function installStyles() {
@@ -129,44 +133,65 @@ function Icon({ kind }) {
   return <svg className={kind === 'previous' || kind === 'next' ? 'ct-icon ct-chevron' : 'ct-icon'} viewBox="0 0 18 18" aria-hidden="true">{paths}</svg>
 }
 
-function formatTime(value) {
-  if (!Number.isFinite(value) || value <= 0) return ''
-  return new Date(value).toLocaleString([], {
-    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
-  })
+function useConversationTree(loadNavigation, sessionId) {
+  const [state, setState] = useState({ status: 'loading', tree: null, error: null })
+  useEffect(() => {
+    let current = true
+    setState({ status: 'loading', tree: null, error: null })
+    void loadNavigation(sessionId).then(result => {
+      if (!current) return
+      if (!result?.ok) {
+        setState({ status: 'error', tree: null, error: resultError(result) })
+        return
+      }
+      setState({ status: 'ready', tree: result.value?.tree ?? null, error: null })
+    }).catch(cause => {
+      if (current) setState({ status: 'error', tree: null, error: cause instanceof Error ? cause.message : String(cause) })
+    })
+    return () => { current = false }
+  }, [loadNavigation, sessionId])
+  return state
 }
 
-function TreeNode({ node, depth, openSession, t }) {
-  const state = node.isCurrent ? 'current' : node.running ? 'running' : 'ready'
-  const status = node.isCurrent ? t('status.current') : node.running ? t('status.running') : t('status.ready')
+function MessageNode({ node, currentId, openSession, t }) {
+  const currentPath = node.sessionIds.includes(currentId)
+  const currentTerminal = node.terminalSessionIds.includes(currentId)
+  const targetSession = currentPath
+    ? currentId
+    : node.terminalSessionIds.at(-1) ?? node.sessionIds.at(-1)
+  const role = t(node.role === 'user' ? 'message.user' : 'message.assistant')
+  const text = node.text === '' ? t('message.nonText') : node.text
+  const actionKey = node.action === 'edit-user'
+    ? 'action.editUser'
+    : node.action === 'edit-assistant'
+      ? 'action.editAssistant'
+      : node.action === 'regenerate'
+        ? 'action.regenerate'
+        : null
   return (
-    <li className="ct-item">
+    <li className="ct-messageItem">
       <button
         type="button"
-        className="ct-node"
-        data-current={node.isCurrent ? 'true' : 'false'}
-        aria-current={node.isCurrent ? 'page' : undefined}
-        aria-label={t('tree.open', { title: node.displayTitle })}
-        onClick={() => { openSession(node.id) }}
+        className="ct-message"
+        data-current-path={currentPath ? 'true' : 'false'}
+        data-current-terminal={currentTerminal ? 'true' : 'false'}
+        aria-current={currentTerminal ? 'page' : undefined}
+        aria-label={t('tree.open', { role, text })}
+        onClick={() => { if (targetSession !== undefined) openSession(targetSession) }}
       >
-        <span className="ct-nodeMain">
-          <span className="ct-nodeLabel">
-            <span className="ct-nodeKind">{depth === 0 ? t('tree.root') : t('tree.child')}</span>
-            <span className="ct-nodeTitle">{node.displayTitle}</span>
-          </span>
-          <span className="ct-nodeMeta">
-            <span className="ct-nodeId">{node.id}</span>
-            {formatTime(node.updatedAt) !== '' && <time dateTime={new Date(node.updatedAt).toISOString()}>{formatTime(node.updatedAt)}</time>}
-          </span>
+        <span className="ct-messageHeader">
+          <span className="ct-messageRole" data-role={node.role}>{role}</span>
+          <span className="ct-turn">{t('tree.turn', { count: String(node.turn) })}</span>
+          {actionKey !== null && <span className="ct-pill">{t(actionKey)}</span>}
+          {currentTerminal && <span className="ct-pill" data-current="true">{t('status.currentBranch')}</span>}
+          {node.children.length > 1 && <span className="ct-pill">{t('tree.versions', { count: String(node.children.length) })}</span>}
         </span>
-        <span className="ct-status" data-state={state}>
-          <span className="ct-statusDot" aria-hidden="true" />{status}
-        </span>
+        <span className="ct-messageText" title={text}>{text}</span>
       </button>
       {node.children.length > 0 && (
-        <ol className="ct-children">
+        <ol className="ct-messageChildren" data-fork={node.children.length > 1 ? 'true' : 'false'}>
           {node.children.map(child => (
-            <TreeNode key={child.id} node={child} depth={depth + 1} openSession={openSession} t={t} />
+            <MessageNode key={child.id} node={child} currentId={currentId} openSession={openSession} t={t} />
           ))}
         </ol>
       )}
@@ -174,16 +199,16 @@ function TreeNode({ node, depth, openSession, t }) {
   )
 }
 
-export function ConversationTreeView({ sessionId, useSessions, openSession, t }) {
-  const list = useSessions(state => state)
-  const tree = useMemo(() => buildConversationTree(list, sessionId), [list, sessionId])
+export function ConversationTreeView({ sessionId, loadNavigation, openSession, t }) {
+  const { status, tree, error } = useConversationTree(loadNavigation, sessionId)
   const stats = useMemo(() => conversationTreeStats(tree), [tree])
-  if (tree === null) {
+  if (status !== 'ready' || tree === null || tree.children.length === 0) {
+    const failed = status === 'error'
     return (
       <section className="ct-page">
-        <div className="ct-empty">
-          <h2>{t('tree.emptyTitle')}</h2>
-          <p>{t('tree.emptyBody')}</p>
+        <div className="ct-empty" role={failed ? 'alert' : 'status'}>
+          <h2>{failed ? t('tree.error', { message: error ?? 'unknown error' }) : status === 'loading' ? t('tree.loading') : t('tree.emptyTitle')}</h2>
+          {!failed && status === 'ready' && <p>{t('tree.emptyBody')}</p>}
         </div>
       </section>
     )
@@ -195,13 +220,17 @@ export function ConversationTreeView({ sessionId, useSessions, openSession, t })
         <h1 className="ct-title" id="ct-tree-title">{t('tree.title')}</h1>
         <p className="ct-description">{t('tree.description')}</p>
         <ul className="ct-stats" aria-label={t('tree.title')}>
-          <li className="ct-stat">{t('tree.nodes', { count: String(stats.nodes) })}</li>
-          <li className="ct-stat">{t('tree.branches', { count: String(stats.branches) })}</li>
-          <li className="ct-stat">{t('tree.depth', { count: String(stats.depth) })}</li>
+          <li className="ct-stat">{t('tree.sessions', { count: String(stats.sessions) })}</li>
+          <li className="ct-stat">{t('tree.messages', { count: String(stats.messages) })}</li>
+          <li className="ct-stat">{t('tree.forks', { count: String(stats.forks) })}</li>
         </ul>
       </header>
       <nav className="ct-treeWrap" aria-label={t('tree.title')}>
-        <ol className="ct-tree"><TreeNode node={tree} depth={0} openSession={openSession} t={t} /></ol>
+        <ol className="ct-messageTree" data-fork={tree.children.length > 1 ? 'true' : 'false'}>
+          {tree.children.map(child => (
+            <MessageNode key={child.id} node={child} currentId={tree.currentId} openSession={openSession} t={t} />
+          ))}
+        </ol>
       </nav>
     </section>
   )
@@ -518,7 +547,7 @@ export function apply(ctx) {
     order: 20,
     locale: NS,
     label: () => t('view.tree'),
-    inject: () => ({ openSession: sessionId => { ctx.sessions.open(sessionId) } }),
+    inject: () => ({ loadNavigation, openSession: sessionId => { ctx.sessions.open(sessionId) } }),
   }, ConversationTreeView))
   ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({
     name: 'conversation.chat.turnTail',

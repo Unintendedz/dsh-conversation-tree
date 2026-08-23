@@ -1,56 +1,17 @@
-/** Pure client-side derivations shared by the tree view and its tests. */
+/** Pure client-side derivations shared by the message tree and its tests. */
 
-function ordinary(summary) {
-  return summary !== undefined && summary.origin !== 'subagent'
-}
-
-function orderedChildren(rows, parentId) {
-  return rows
-    .filter(row => ordinary(row) && row.parentId === parentId)
-    .sort((left, right) => left.updatedAt - right.updatedAt || left.id.localeCompare(right.id))
-}
-
-/** Build the connected ordinary-session tree containing `currentId`. */
-export function buildConversationTree(list, currentId) {
-  const current = list?.byId?.[currentId]
-  if (!ordinary(current)) return null
-
-  let root = current
-  const ancestry = new Set([root.id])
-  while (root.parentId !== undefined) {
-    const parent = list.byId[root.parentId]
-    if (!ordinary(parent) || ancestry.has(parent.id)) break
-    ancestry.add(parent.id)
-    root = parent
-  }
-
-  const rows = Object.values(list.byId)
-  const visit = (summary, path) => {
-    const nextPath = new Set(path)
-    nextPath.add(summary.id)
-    return {
-      ...summary,
-      isCurrent: summary.id === currentId,
-      children: orderedChildren(rows, summary.id)
-        .filter(child => !nextPath.has(child.id))
-        .map(child => visit(child, nextPath)),
-    }
-  }
-  return visit(root, new Set())
-}
-
-/** Count nodes, non-root branches, and maximum visible depth. */
+/** Count persisted sessions, visible messages, and actual fork points. */
 export function conversationTreeStats(tree) {
-  if (tree === null) return { nodes: 0, branches: 0, depth: 0 }
-  let nodes = 0
-  let depth = 0
-  const walk = (node, level) => {
-    nodes++
-    depth = Math.max(depth, level)
-    for (const child of node.children) walk(child, level + 1)
+  if (tree === null) return { sessions: 0, messages: 0, forks: 0 }
+  let messages = 0
+  let forks = tree.children.length > 1 ? 1 : 0
+  const walk = node => {
+    messages++
+    if (node.children.length > 1) forks++
+    for (const child of node.children) walk(child)
   }
-  walk(tree, 1)
-  return { nodes, branches: Math.max(0, nodes - 1), depth }
+  for (const child of tree.children) walk(child)
+  return { sessions: tree.sessionIds.length, messages, forks }
 }
 
 function nodeTurn(node) {

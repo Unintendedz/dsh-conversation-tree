@@ -41,7 +41,7 @@ test('browser artifact hands off a zero-surprise DSH client plugin', async () =>
   assert.equal(handoff.id, 'dsh-conversation-tree')
   assert.equal(typeof exports.apply, 'function')
   assert.deepEqual(Array.from(exports.inject), ['slots', 'sessions', 'locale', 'connection'])
-  assert.equal(typeof exports.buildConversationTree, 'function')
+  assert.equal(typeof exports.conversationTreeStats, 'function')
   assert.equal(typeof exports.selectTurnActions, 'function')
 })
 
@@ -79,6 +79,7 @@ test('client apply puts prompt editing on the user turn and reply actions in the
   ])
   assert.equal(registrations[0].options.id, 'branches')
   assert.equal(registrations[0].options.label(), 'view.tree')
+  assert.equal(typeof registrations[0].options.inject().loadNavigation, 'function')
   assert.deepEqual(JSON.parse(JSON.stringify(registrations[1].options.select({
     turn: { turn: 3, status: 'closed', data: { get: key => key === 'turn-tail' ? { closing: {} } : undefined } },
   }))), { turn: 3 })

@@ -3,7 +3,6 @@ import test from 'node:test'
 
 import {
   assistantMessageTurn,
-  buildConversationTree,
   conversationTreeStats,
   findUserActionSeat,
   turnAssistantText,
@@ -11,45 +10,21 @@ import {
   turnUserText,
 } from '../src/tree.js'
 
-function list(current = 'grandchild') {
-  const rows = [
-    { id: 'root', displayTitle: 'Root', running: false, blank: false, updatedAt: 1 },
-    { id: 'branch-a', parentId: 'root', displayTitle: 'Branch A', running: false, blank: false, updatedAt: 2 },
-    { id: 'branch-b', parentId: 'root', displayTitle: 'Branch B', running: true, blank: false, updatedAt: 3 },
-    { id: 'grandchild', parentId: 'branch-a', displayTitle: 'Grandchild', running: false, blank: false, updatedAt: 4 },
-    { id: 'unrelated', displayTitle: 'Other root', running: false, blank: false, updatedAt: 5 },
-    { id: 'subagent', parentId: 'root', origin: 'subagent', displayTitle: 'Worker', running: false, blank: false, updatedAt: 6 },
-  ]
-  return {
-    ids: rows.map(row => row.id),
-    byId: Object.fromEntries(rows.map(row => [row.id, row])),
-    current,
+test('counts message forks without treating every continued message as another branch level', () => {
+  const tree = {
+    currentId: 'edited',
+    sessionIds: ['root', 'edited'],
+    children: [
+      { children: [{ children: [{ children: [{ children: [] }] }] }] },
+      { children: [{ children: [] }] },
+    ],
   }
-}
 
-test('builds the whole ordinary branch tree around the current descendant', () => {
-  const tree = buildConversationTree(list(), 'grandchild')
-
-  assert.equal(tree.id, 'root')
-  assert.equal(tree.isCurrent, false)
-  assert.deepEqual(tree.children.map(child => child.id), ['branch-a', 'branch-b'])
-  assert.equal(tree.children[0].children[0].id, 'grandchild')
-  assert.equal(tree.children[0].children[0].isCurrent, true)
-  assert.equal(tree.children.some(child => child.id === 'subagent'), false)
-  assert.deepEqual(conversationTreeStats(tree), { nodes: 4, branches: 3, depth: 3 })
-})
-
-test('returns null for an unlisted or subagent current session', () => {
-  assert.equal(buildConversationTree(list(), 'missing'), null)
-  assert.equal(buildConversationTree(list('subagent'), 'subagent'), null)
-})
-
-test('cycle damage is bounded instead of recursing forever', () => {
-  const state = list('branch-a')
-  state.byId.root.parentId = 'grandchild'
-  const tree = buildConversationTree(state, 'branch-a')
-  assert.ok(tree)
-  assert.ok(conversationTreeStats(tree).nodes <= 4)
+  assert.deepEqual(conversationTreeStats(tree), {
+    sessions: 2,
+    messages: 6,
+    forks: 1,
+  })
 })
 
 function chatSnapshot() {
