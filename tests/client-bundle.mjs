@@ -171,7 +171,7 @@ test('client apply puts prompt editing on the user turn and reply actions in the
   assert.equal(registrations[3].options.key, 'dsh-conversation-tree-interrupted-actions')
 })
 
-test('client projection exposes one sidebar row for a physical branch family without host archiving', async () => {
+test('client projection folds plugin branches without hiding native forks', async () => {
   const { exports } = await loadBundle()
   const workspaces = workspaceProjection({ items: [], archivedSessionIds: ['host-archived'] })
   const ctx = {
@@ -188,11 +188,18 @@ test('client projection exposes one sidebar row for a physical branch family wit
     sessions: {
       list: {
         getSnapshot: () => ({
-          ids: ['root', 'child'],
+          ids: ['root', 'child', 'native-fork'],
           current: 'child',
           byId: {
             root: { id: 'root', updatedAt: 1 },
-            child: { id: 'child', parentId: 'root', updatedAt: 2 },
+            child: {
+              id: 'child', parentId: 'root', updatedAt: 2,
+              projectionValues: { 'dsh-conversation-tree': 'child' },
+            },
+            'native-fork': {
+              id: 'native-fork', parentId: 'child', updatedAt: 3,
+              projectionValues: { 'dsh-conversation-tree': 'child' },
+            },
           },
         }),
         subscribe: () => () => {},

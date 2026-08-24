@@ -18,19 +18,26 @@ A DSH Web plugin for immutable conversation branches and message-level tree brow
 - **Message tree**: shared history appears once, while edited prompts and
   regenerated or edited replies fork at the exact message they replace. Select
   any message path to open its backing session.
-- **One logical conversation**: ordinary parent/child session families collapse
-  to one sidebar row. Switching branches changes which version that row opens;
-  it does not expose every physical branch as another conversation.
+- **One logical conversation**: branches created by this plugin collapse to one
+  sidebar row. Switching plugin branches changes which version that row opens,
+  while DSH's native **Fork Session** continues to create a separate sidebar
+  conversation.
 - **Live continuation**: sending a follow-up from any branch updates the current
   chat immediately; completing a normal turn does not require a page refresh.
 
 Each immutable branch is still stored as a physical child session so no source
-history is rewritten. This is an implementation detail: the client-only sidebar
-projection does not archive or delete any version, and every branch remains
-available through inline switching and the tree. Child sessions record
+history is rewritten. This is an implementation detail: a durable provenance
+marker limits the client-only sidebar projection to plugin-created branches. It
+does not archive or delete any version, and native Fork sessions remain visible
+even when forked from a plugin branch. Every plugin branch remains available
+through inline switching and the tree. Child sessions record
 `parentSession`, inherit the source working directory and preset, and adopt the
 provider, model, and reasoning effort selected when the branch action is
 submitted—not the historical target turn's model settings.
+
+Branches created by v0.4.3 or earlier have no provenance marker. After updating,
+those existing branches are shown as separate sidebar sessions; new plugin
+branches collapse normally. No migration or session-log rewrite is performed.
 
 ## Requirements
 
@@ -40,7 +47,7 @@ submitted—not the historical target turn's model settings.
 ## Install
 
 ```sh
-dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.4.3
+dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.4.4
 ```
 
 Restart the running DSH Web service. In a completed conversation, prompt
@@ -54,7 +61,7 @@ available for browsing the complete message tree.
 Install the new tag, then restart the service:
 
 ```sh
-dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.4.3
+dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.4.4
 ```
 
 ## Uninstall

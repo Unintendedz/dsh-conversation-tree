@@ -1,5 +1,7 @@
 /** Pure client-side derivations shared by the message tree and its tests. */
 
+const branchProjectionKey = 'dsh-conversation-tree'
+
 /** Keep prompt actions mounted when a stopped step never receives turn/end. */
 export const interruptedTurnActionsDefinition = {
   kind: 'dsh-conversation-tree-interrupted-actions',
@@ -43,27 +45,30 @@ export const interruptedTurnActionsDefinition = {
 }
 
 /**
- * Project every ordinary parent/child session family as one logical conversation.
- * The returned ids are a client-only visibility mask; no session is archived on
- * the host, so opening an older branch remains fully reversible.
+ * Project only plugin-authored branches as one logical conversation. A native
+ * fork may inherit an ancestor's marker, but only a marker matching its own id
+ * opts a session into folding. The returned ids are a client-only visibility
+ * mask; no session is archived on the host.
  */
 export function logicalConversationArchiveIds(list, hostArchivedIds) {
   const byId = list?.byId ?? {}
   const ids = Array.isArray(list?.ids) ? list.ids : Object.keys(byId)
   const hostArchived = new Set(hostArchivedIds)
   const families = new Map()
+  const pluginBranch = id => byId[id]?.projectionValues?.[branchProjectionKey] === id
 
   const rootFor = id => {
     const seen = new Set()
     let current = id
-    while (true) {
+    while (pluginBranch(current)) {
       if (seen.has(current)) return null
       seen.add(current)
       const parent = byId[current]?.parentId
-      if (typeof parent !== 'string' || byId[parent]?.origin === 'subagent') return current
-      if (byId[parent] === undefined) return current
+      if (typeof parent !== 'string' || byId[parent] === undefined
+        || byId[parent]?.origin === 'subagent') return current
       current = parent
     }
+    return current
   }
 
   for (const id of ids) {

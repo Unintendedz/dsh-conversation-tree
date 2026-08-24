@@ -12,15 +12,25 @@ import {
   turnUserText,
 } from '../src/tree.js'
 
-test('collapses physical branch sessions into one visible logical conversation', () => {
+test('collapses plugin branches while native forks remain independent conversations', () => {
   const list = {
-    ids: ['other', 'root', 'older-edit', 'current-edit', 'subagent'],
+    ids: ['other', 'root', 'older-edit', 'current-edit', 'native-fork', 'subagent'],
     current: 'current-edit',
     byId: {
       other: { id: 'other', updatedAt: 50 },
       root: { id: 'root', updatedAt: 10 },
-      'older-edit': { id: 'older-edit', parentId: 'root', updatedAt: 20 },
-      'current-edit': { id: 'current-edit', parentId: 'root', updatedAt: 30 },
+      'older-edit': {
+        id: 'older-edit', parentId: 'root', updatedAt: 20,
+        projectionValues: { 'dsh-conversation-tree': 'older-edit' },
+      },
+      'current-edit': {
+        id: 'current-edit', parentId: 'root', updatedAt: 30,
+        projectionValues: { 'dsh-conversation-tree': 'current-edit' },
+      },
+      'native-fork': {
+        id: 'native-fork', parentId: 'current-edit', updatedAt: 35,
+        projectionValues: { 'dsh-conversation-tree': 'current-edit' },
+      },
       subagent: { id: 'subagent', parentId: 'root', origin: 'subagent', updatedAt: 40 },
     },
   }
@@ -36,13 +46,20 @@ test('collapses physical branch sessions into one visible logical conversation',
   assert.deepEqual(logicalConversationArchiveIds(list, []), ['root', 'older-edit'])
 })
 
-test('archiving one physical branch hides its complete logical conversation', () => {
+test('archiving one plugin branch hides only its logical conversation', () => {
   const list = {
-    ids: ['root', 'branch'],
+    ids: ['root', 'branch', 'native-fork'],
     current: undefined,
     byId: {
       root: { id: 'root', updatedAt: 10 },
-      branch: { id: 'branch', parentId: 'root', updatedAt: 20 },
+      branch: {
+        id: 'branch', parentId: 'root', updatedAt: 20,
+        projectionValues: { 'dsh-conversation-tree': 'branch' },
+      },
+      'native-fork': {
+        id: 'native-fork', parentId: 'branch', updatedAt: 30,
+        projectionValues: { 'dsh-conversation-tree': 'branch' },
+      },
     },
   }
 

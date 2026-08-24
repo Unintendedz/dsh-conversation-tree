@@ -48,9 +48,17 @@ function harness({ cold = false } = {}) {
   const sourceSession = { id: 'source', header, events }
   const sourceAgent = { id: 'source', ctx: { kind: 'source-agent' }, session: sourceSession }
   const calls = {
-    create: [], prompts: [], attach: [], composeFrom: [], mount: [], listeners: [], selectModel: [], lifecycle: [],
+    create: [], events: [], prompts: [], attach: [], composeFrom: [], mount: [], listeners: [], selectModel: [], lifecycle: [],
   }
   const childAgent = {
+    session: {
+      append(type, data) {
+        const event = { type, data }
+        calls.events.push(event)
+        calls.lifecycle.push(`event:${type}`)
+        return event
+      },
+    },
     followup(message) { calls.prompts.push(message) },
     whenIdle: async () => {},
   }
@@ -118,11 +126,17 @@ test('edit-user creates one physical child using the model selected when edit wa
   const result = await createBranch(ctx, {
     sessionId: 'source', action: 'edit-user', turn: 1, text: 'Edited question',
     modelSelection: { provider: 'cloud', model: 'model-b', reasoningEffort: 'max' },
-  }, { randomUUID: () => 'child-uuid', messageUUID: () => 'message-uuid' })
+  }, { randomUUID: () => 'child-uuid', messageUUID: () => 'message-uuid', now: () => 8 })
 
   assert.deepEqual(result, { sessionId: 'session-child-uuid', mode: 'generate' })
   assert.equal(calls.create.length, 1)
-  assert.deepEqual(calls.create[0].seed, [])
+  assert.deepEqual(calls.create[0].seed, [{
+    type: 'dsh-conversation-tree/branch',
+    seq: 0,
+    time: 8,
+    data: { version: 1, sessionId: 'session-child-uuid' },
+    ignorable: true,
+  }])
   assert.deepEqual(calls.create[0].meta, {
     cwd: '/workspace', parentSession: 'source', seedLength: 0, agentPreset: 'standard',
   })
@@ -139,6 +153,7 @@ test('edit-user creates one physical child using the model selected when edit wa
   assert.deepEqual(calls.lifecycle, [
     'model:session-child-uuid', 'attach:session-child-uuid',
   ])
+  assert.deepEqual(calls.events, [])
   assert.deepEqual(calls.prompts, [{
     id: 'message-uuid', role: 'user', source: { kind: 'user' },
     content: [{ type: 'text', text: 'Edited question' }],
@@ -159,6 +174,13 @@ test('a cold assistant edit mounts the recorded preset and never runs the model'
   assert.deepEqual(calls.prompts, [])
   assert.equal(calls.create[0].seed[4].data.message.content[0].text, 'Corrected answer')
   assert.equal(calls.create[0].seed[4].data.message.id, 'edited-message')
+  assert.deepEqual(calls.create[0].seed.at(-1), {
+    type: 'dsh-conversation-tree/branch',
+    seq: calls.create[0].meta.seedLength,
+    time: calls.create[0].seed.at(-1).time,
+    data: { version: 1, sessionId: 'session-cold-child' },
+    ignorable: true,
+  })
   assert.deepEqual(calls.create[0].agentOptions, { provider: 'cloud', model: 'model-b' })
   assert.equal(calls.selectModel[0].payload.provider, 'cloud')
 })
@@ -231,8 +253,17 @@ test('navigation inspects cold children without resuming them and returns the cu
 
 test('apply exposes one trusted-host RPC and maps input errors to bad-request results', async () => {
   let route
+  let projection
   const ctx = {
     effect(start) { return start() },
+    inject(services, start) {
+      assert.deepEqual(services, ['sessionProjections'])
+      return start({
+        sessionProjections: {
+          register(definition) { projection = definition; return () => {} },
+        },
+      })
+    },
     connection: {
       rpc: {
         handle(channel, handler, options) {
@@ -243,6 +274,19 @@ test('apply exposes one trusted-host RPC and maps input errors to bad-request re
     },
   }
   apply(ctx)
+
+  assert.equal(projection.key, 'dsh-conversation-tree')
+  const initial = projection.init()
+  assert.equal(initial, null)
+  assert.equal(projection.apply(initial, { type: 'turn/start', data: { turn: 1 } }), initial)
+  const marked = projection.apply(initial, {
+    type: 'dsh-conversation-tree/branch',
+    data: { version: 1, sessionId: 'session-child' },
+  })
+  assert.equal(marked, 'session-child')
+  assert.equal(projection.wire.view(marked), 'session-child')
+  assert.equal(projection.stateSchema.parse(marked), marked)
+  assert.throws(() => projection.wire.viewSchema.parse(''))
 
   assert.deepEqual({ channel: route.channel, options: route.options }, {
     channel: '/dsh-conversation-tree', options: { authority: 'trusted-host' },
