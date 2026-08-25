@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import vm from 'node:vm'
 
-async function loadBundle(reactOverride) {
+async function loadBundle(reactOverride, globals = {}) {
   const code = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8')
   let handoff
   const react = reactOverride ?? new Proxy({}, { get: (_target, key) => {
@@ -22,18 +22,38 @@ async function loadBundle(reactOverride) {
     AbortController,
     setTimeout,
     clearTimeout,
+    ...globals,
   }
   vm.runInNewContext(code, context, { filename: 'dsh-conversation-tree/client.js' })
   assert.ok(handoff)
   const exports = handoff.factory((id) => {
     if (id === 'react') return react
-    if (id === 'react-dom') return { createPortal: child => child }
+    if (id === 'react-dom') return { createPortal: (portal, target) => ({ portal, target }) }
     if (id === 'react/jsx-runtime') {
       return { jsx: (...args) => ({ args }), jsxs: (...args) => ({ args }), Fragment: Symbol('Fragment') }
     }
     throw new Error(`unexpected browser external: ${id}`)
   })
   return { handoff, exports }
+}
+
+function jsxNodes(value, found = []) {
+  if (Array.isArray(value)) {
+    for (const item of value) jsxNodes(item, found)
+    return found
+  }
+  if (value === null || typeof value !== 'object') return found
+  if ('portal' in value) {
+    found.push(value)
+    jsxNodes(value.portal, found)
+    return found
+  }
+  if (Array.isArray(value.args)) {
+    const [type, props] = value.args
+    found.push({ type, props })
+    jsxNodes(props?.children, found)
+  }
+  return found
 }
 
 function createHookHarness() {
@@ -276,6 +296,186 @@ test('injected branch transport refreshes only when the pushed child is not list
     { type: 'refresh' },
     { type: 'open', id: 'child' },
   ])
+})
+
+test('injected branch transport preserves an explicitly selected edit model', async () => {
+  const { exports } = await loadBundle()
+  const registrations = []
+  const calls = []
+  const sessionStore = {}
+  const ctx = {
+    effect(start) { return start() },
+    conversationEvents: { register: () => () => {} },
+    modelDirectories: {
+      directoryFor() { throw new Error('explicit selection must not read the current model') },
+    },
+    workspaces: workspaceProjection(),
+    locale: { register: () => () => {}, bind: () => key => key },
+    slots: {
+      inject(_name, mount) { return mount() },
+      entries(name) { return name === 'conversation.session' ? [{ store: sessionStore }] : [] },
+      register(options) { registrations.push(options); return () => {} },
+    },
+    sessions: {
+      list: { getSnapshot: () => ({ ids: [], byId: {} }), subscribe: () => () => {} },
+      async refresh() {},
+      open() {},
+    },
+    connection: {
+      rpc: {
+        async call(channel, endpoint, payload) {
+          calls.push({ channel, endpoint, payload })
+          return { ok: true, value: { sessionId: 'child', mode: 'generate' } }
+        },
+      },
+    },
+  }
+  exports.apply(ctx)
+  const actions = registrations.find(options => options.name === 'conversation.chat.turnTail')
+  const modelSelection = { provider: 'edge', model: 'model-c', reasoningEffort: 'high' }
+
+  await actions.inject().createBranch({
+    sessionId: 'source', action: 'edit-user', turn: 2, text: 'Edited prompt', modelSelection,
+  })
+
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[0])), {
+    channel: '/dsh-conversation-tree',
+    endpoint: 'branch',
+    payload: {
+      sessionId: 'source', action: 'edit-user', turn: 2, text: 'Edited prompt', modelSelection,
+    },
+  })
+})
+
+test('prompt editing mounts over the original message instead of opening a body dialog', async () => {
+  const hooks = createHookHarness()
+  const actionSeat = { kind: 'native-actions' }
+  const attributes = new Map()
+  const row = {
+    getAttribute(name) { return name === 'data-chat-anchor-key' ? 'u1' : attributes.get(name) },
+    setAttribute(name, value) { attributes.set(name, value) },
+    removeAttribute(name) { attributes.delete(name) },
+    querySelector(selector) {
+      assert.equal(selector, '[data-time-hover-root]')
+      return { lastElementChild: actionSeat }
+    },
+  }
+  const body = { kind: 'document-body' }
+  const document = {
+    body,
+    querySelector: () => ({}),
+    querySelectorAll(selector) {
+      assert.equal(selector, '[data-chat-anchor-key]')
+      return [row]
+    },
+  }
+  const { exports } = await loadBundle(hooks.react, { document })
+  const userNode = {
+    key: 'u1',
+    kind: 'user',
+    location: { kind: 'turn', turn: { turn: 3, status: 'closed' } },
+    data: { content: [{ type: 'text', text: 'Original prompt' }] },
+  }
+  const snapshot = {
+    running: false,
+    chat: {
+      locations: { getTurn: turn => turn === 3 ? ['u1'] : [] },
+      nodes: { get: key => key === 'u1' ? userNode : undefined },
+    },
+  }
+  const props = {
+    matched: { turn: 3 },
+    sessionId: 'source',
+    useSession: select => select(snapshot),
+    createBranch: async () => ({ ok: true, value: { sessionId: 'child' } }),
+    loadNavigation: async () => ({ ok: true, value: { user: {}, assistant: {} } }),
+    openBranch: async () => {},
+    getModelDirectory: () => ({
+      store: { getSnapshot: () => ({ current: null, groups: [], status: 'idle', error: null }), subscribe: () => () => {} },
+      load: async () => {},
+    }),
+    t: key => key,
+  }
+
+  hooks.render(exports.UserBranchActions, props)
+  let rendered = hooks.render(exports.UserBranchActions, props)
+  const edit = jsxNodes(rendered).find(node => node.type?.name === 'EditButton' && node.props?.label === 'action.editUser')
+  assert.ok(edit)
+  edit.props.onClick()
+  rendered = hooks.render(exports.UserBranchActions, props)
+  const portals = jsxNodes(rendered).filter(node => 'portal' in node)
+  const editor = portals.find(portal => portal.target === row)
+
+  assert.ok(editor, 'the inline editor should replace the original message row')
+  assert.equal(portals.some(portal => portal.target === body), false)
+  assert.equal(editor.portal.args[1].initialText, 'Original prompt')
+})
+
+test('reply editing mounts over the original assistant message', async () => {
+  const hooks = createHookHarness()
+  const attributes = new Map()
+  const row = {
+    getAttribute(name) { return name === 'data-chat-anchor-key' ? 'a1' : attributes.get(name) },
+    setAttribute(name, value) { attributes.set(name, value) },
+    removeAttribute(name) { attributes.delete(name) },
+  }
+  const body = { kind: 'document-body' }
+  const document = {
+    body,
+    querySelector: () => ({}),
+    querySelectorAll(selector) {
+      assert.equal(selector, '[data-chat-anchor-key]')
+      return [row]
+    },
+  }
+  const { exports } = await loadBundle(hooks.react, { document })
+  const turn = { turn: 3, status: 'closed' }
+  const nodes = new Map([
+    ['u1', {
+      key: 'u1', kind: 'user', location: { kind: 'turn', turn },
+      data: { content: [{ type: 'text', text: 'Original prompt' }] },
+    }],
+    ['a1', {
+      key: 'a1', kind: 'assistant-step', location: { kind: 'turn', turn },
+      data: {
+        status: 'settled',
+        blocks: [{ kind: 'text', text: 'Original reply' }],
+        finalNode: { seq: 12, messageId: 'reply-final' },
+      },
+    }],
+  ])
+  const snapshot = {
+    running: false,
+    chat: {
+      locations: { getTurn: value => value === 3 ? ['u1', 'a1'] : [] },
+      nodes: { get: key => nodes.get(key), values: () => nodes.values() },
+    },
+  }
+  const props = {
+    messageId: 'reply-final',
+    sessionId: 'source',
+    useSession: select => select(snapshot),
+    createBranch: async () => ({ ok: true, value: { sessionId: 'child' } }),
+    loadNavigation: async () => ({ ok: true, value: { user: {}, assistant: {} } }),
+    openBranch: async () => {},
+    getModelDirectory: () => ({
+      store: { getSnapshot: () => ({ current: null, groups: [], status: 'idle', error: null }), subscribe: () => () => {} },
+      load: async () => {},
+    }),
+    t: key => key,
+  }
+
+  let rendered = hooks.render(exports.AssistantBranchActions, props)
+  const edit = jsxNodes(rendered).find(node => node.type?.name === 'EditButton' && node.props?.label === 'action.editAssistant')
+  assert.ok(edit)
+  edit.props.onClick()
+  rendered = hooks.render(exports.AssistantBranchActions, props)
+  const portals = jsxNodes(rendered).filter(node => 'portal' in node)
+  const editor = portals.find(portal => portal.target === row)
+
+  assert.ok(editor, 'the inline editor should replace the original assistant message row')
+  assert.equal(portals.some(portal => portal.target === body), false)
+  assert.equal(editor.portal.args[1].initialText, 'Original reply')
 })
 
 test('tree reloads navigation when a generating branch settles', async () => {

@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import {
+  assistantMessageNodeKey,
   assistantMessageTurn,
   conversationTreeStats,
+  findMessageEditSeat,
   findUserActionSeat,
   interruptedTurnActionsDefinition,
   logicalConversationArchiveIds,
@@ -47,13 +49,13 @@ const zh = {
   'branch.previous': '上一个分支',
   'branch.next': '下一个分支',
   'branch.error': '无法切换分支：{message}',
-  'dialog.editUserTitle': '编辑提问并生成新分支',
-  'dialog.editAssistantTitle': '编辑回答并生成新分支',
-  'dialog.help': '原分支不会被修改。保存后会打开新的子分支。',
-  'dialog.labelUser': '提问内容',
-  'dialog.labelAssistant': '回答内容',
-  'dialog.cancel': '取消',
-  'dialog.save': '保存为新分支',
+  'editor.help': '原分支保持不变；保存后会打开新的子分支。',
+  'editor.model': '模型',
+  'editor.modelLoading': '正在读取可用模型…',
+  'editor.modelUnavailable': '没有可用模型',
+  'editor.modelError': '无法读取模型：{message}',
+  'editor.cancel': '取消',
+  'editor.save': '保存为新分支',
   'error.blank': '内容不能为空。',
   'error.branch': '无法创建分支：{message}',
 }
@@ -85,13 +87,13 @@ const en = {
   'branch.previous': 'Previous branch',
   'branch.next': 'Next branch',
   'branch.error': 'Could not switch branch: {message}',
-  'dialog.editUserTitle': 'Edit prompt and create a branch',
-  'dialog.editAssistantTitle': 'Edit reply and create a branch',
-  'dialog.help': 'The original branch stays unchanged. Saving opens a new child branch.',
-  'dialog.labelUser': 'Prompt',
-  'dialog.labelAssistant': 'Reply',
-  'dialog.cancel': 'Cancel',
-  'dialog.save': 'Save as branch',
+  'editor.help': 'The original branch stays unchanged; saving opens a new child branch.',
+  'editor.model': 'Model',
+  'editor.modelLoading': 'Loading available models…',
+  'editor.modelUnavailable': 'No models available',
+  'editor.modelError': 'Could not load models: {message}',
+  'editor.cancel': 'Cancel',
+  'editor.save': 'Save as branch',
   'error.blank': 'Content cannot be blank.',
   'error.branch': 'Could not create branch: {message}',
 }
@@ -104,13 +106,13 @@ const css = `
 .ct-stats{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 0;padding:0;list-style:none}.ct-stat{padding:4px 9px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;font-variant-numeric:tabular-nums}
 .ct-treeWrap{max-width:920px;min-width:0;margin:0 auto;overflow:hidden}.ct-messageTree,.ct-messageChildren{min-width:0;margin:0;padding:0;list-style:none}.ct-messageTree[data-fork=true]{position:relative;padding-left:24px}.ct-messageTree[data-fork=true]:before{position:absolute;top:28px;bottom:28px;left:7px;width:1px;background:var(--dsw-alias-border-l2);content:""}.ct-messageTree[data-fork=true]>.ct-messageItem:before{position:absolute;top:28px;left:-16px;width:16px;height:1px;background:var(--dsw-alias-border-l2);content:""}
 .ct-messageItem{position:relative;min-width:0;margin:0 0 8px}.ct-messageChildren{margin-top:8px}.ct-messageChildren[data-fork=false]>.ct-messageItem:before{position:absolute;top:-8px;left:20px;width:1px;height:8px;background:var(--dsw-alias-border-l2);content:""}.ct-messageChildren[data-fork=true]{position:relative;margin-left:18px;padding-left:24px}.ct-messageChildren[data-fork=true]:before{position:absolute;top:-8px;bottom:28px;left:7px;width:1px;background:var(--dsw-alias-border-l2);content:""}.ct-messageChildren[data-fork=true]>.ct-messageItem:before{position:absolute;top:28px;left:-16px;width:16px;height:1px;background:var(--dsw-alias-border-l2);content:""}
-.ct-message{display:grid;width:100%;min-width:0;min-height:56px;grid-template-columns:minmax(0,1fr);gap:6px;padding:11px 13px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;color:inherit;background:transparent;text-align:left;cursor:pointer;content-visibility:auto;contain-intrinsic-size:auto 72px;transition:border-color .16s ease,background .16s ease,box-shadow .16s ease}.ct-message:hover{border-color:var(--dsw-alias-border-l3);background:var(--dsw-alias-interactive-bg-hover)}.ct-message:focus-visible,.ct-inlineButton:focus-visible,.ct-branchButton:focus-visible,.ct-dialogButton:focus-visible,.ct-dialogText:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}.ct-message[data-current-path=true]{background:var(--dsw-alias-bg-module-platform);box-shadow:inset 3px 0 0 var(--dsw-alias-state-business-primary)}.ct-message[data-current-terminal=true]{border-color:var(--dsw-alias-state-business-primary)}
+.ct-message{display:grid;width:100%;min-width:0;min-height:56px;grid-template-columns:minmax(0,1fr);gap:6px;padding:11px 13px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;color:inherit;background:transparent;text-align:left;cursor:pointer;content-visibility:auto;contain-intrinsic-size:auto 72px;transition:border-color .16s ease,background .16s ease,box-shadow .16s ease}.ct-message:hover{border-color:var(--dsw-alias-border-l3);background:var(--dsw-alias-interactive-bg-hover)}.ct-message:focus-visible,.ct-inlineButton:focus-visible,.ct-branchButton:focus-visible,.ct-editorButton:focus-visible,.ct-editorText:focus-visible,.ct-editorSelect:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}.ct-message[data-current-path=true]{background:var(--dsw-alias-bg-module-platform);box-shadow:inset 3px 0 0 var(--dsw-alias-state-business-primary)}.ct-message[data-current-terminal=true]{border-color:var(--dsw-alias-state-business-primary)}
 .ct-messageHeader{display:flex;min-width:0;flex-wrap:wrap;align-items:center;gap:5px 8px}.ct-messageRole{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;font-weight:650}.ct-messageRole[data-role=user]{color:var(--dsw-alias-state-business-primary)}.ct-turn{color:var(--dsw-alias-label-caption);font-size:11px;line-height:18px;font-variant-numeric:tabular-nums}.ct-pill{display:inline-flex;align-items:center;min-height:20px;padding:1px 7px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;white-space:nowrap}.ct-pill[data-current=true]{border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-state-business-primary)}.ct-messageText{display:-webkit-box;min-width:0;overflow:hidden;color:var(--dsw-alias-label-primary);font-size:14px;line-height:21px;overflow-wrap:anywhere;white-space:pre-wrap;-webkit-box-orient:vertical;-webkit-line-clamp:3}.ct-message[data-current-path=false] .ct-messageText{color:var(--dsw-alias-label-secondary)}
 .ct-empty{max-width:680px;margin:48px auto;padding:22px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;text-align:center}.ct-empty h2{margin:0 0 6px;font-size:16px}.ct-empty p{margin:0;color:var(--dsw-alias-label-secondary);font-size:13px}
 .ct-actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:3px 0 5px}.ct-action{display:inline-flex;min-height:30px;align-items:center;gap:5px;padding:4px 8px;border:0;border-radius:6px;color:var(--dsw-alias-label-tertiary);background:transparent;font:inherit;font-size:12px;line-height:18px;cursor:pointer;transition:color .15s ease,background .15s ease}.ct-action:hover:not(:disabled){color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.ct-action:disabled{opacity:.48;cursor:not-allowed}.ct-icon{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.ct-working{margin-left:4px;color:var(--dsw-alias-label-tertiary);font-size:11px}.ct-error{flex-basis:100%;margin:2px 0 0;color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:18px}
 .ct-inlineButton,.ct-branchButton{display:inline-flex;width:28px;height:28px;flex:none;align-items:center;justify-content:center;padding:0;border:0;border-radius:6px;color:var(--dsw-alias-label-tertiary);background:transparent;font:inherit;cursor:pointer;transition:color .15s ease,background .15s ease}.ct-inlineButton:hover:not(:disabled),.ct-branchButton:hover:not(:disabled){color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.ct-inlineButton:disabled,.ct-branchButton:disabled{opacity:.38;cursor:not-allowed}.ct-branchNav{order:1;display:inline-flex;height:28px;align-items:center;gap:1px;margin-inline:2px;color:var(--dsw-alias-label-tertiary)}.ct-branchCounter{min-width:34px;text-align:center;font-size:11px;line-height:18px;font-variant-numeric:tabular-nums;white-space:nowrap}.ct-branchButton{width:24px}.ct-chevron{width:13px;height:13px}.ct-inlineStatus{margin-inline:3px;color:var(--dsw-alias-label-tertiary);font-size:11px;white-space:nowrap}.ct-inlineError{max-width:240px;overflow:hidden;margin-inline:3px;color:var(--dsw-alias-state-error-primary);font-size:11px;text-overflow:ellipsis;white-space:nowrap}
-.ct-overlay{position:fixed;inset:0;z-index:1200;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(0,0,0,.46)}.ct-dialog{width:min(620px,100%);max-height:min(720px,calc(100vh - 40px));overflow:auto;padding:20px;border:1px solid var(--dsw-alias-border-l2-darkmode-thin,var(--dsw-alias-border-l2));border-radius:12px;color:var(--dsw-alias-label-primary);background:var(--dsw-specific-menu,var(--dsw-alias-bg-base));box-shadow:var(--dsw-shadow-lv3)}.ct-dialogTitle{margin:0;font-size:17px;line-height:24px}.ct-dialogHelp{margin:5px 0 18px;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px}.ct-dialogLabel{display:block;margin:0 0 7px;color:var(--dsw-alias-label-secondary);font-size:12px;font-weight:600}.ct-dialogText{display:block;width:100%;min-height:220px;resize:vertical;padding:12px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;color:var(--dsw-alias-label-primary);background:var(--dsw-specific-input-major,var(--dsw-alias-bg-base));font:inherit;font-size:14px;line-height:22px}.ct-dialogActions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}.ct-dialogButton{min-height:36px;padding:7px 13px;border:1px solid var(--dsw-alias-border-l2);border-radius:7px;color:var(--dsw-alias-label-primary);background:transparent;font:inherit;font-size:13px;cursor:pointer}.ct-dialogButton:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}.ct-dialogButton[data-primary=true]{border-color:var(--dsw-alias-state-business-primary);color:#fff;background:var(--dsw-alias-state-business-primary)}.ct-dialogButton[data-primary=true]:hover:not(:disabled){filter:brightness(1.08)}.ct-dialogButton:disabled{opacity:.5;cursor:not-allowed}
-@media(max-width:600px){.ct-page{padding:18px 12px 36px}.ct-title{font-size:20px;line-height:28px}.ct-messageTree[data-fork=true],.ct-messageChildren[data-fork=true]{padding-left:16px}.ct-messageChildren[data-fork=true]{margin-left:8px}.ct-messageTree[data-fork=true]>.ct-messageItem:before,.ct-messageChildren[data-fork=true]>.ct-messageItem:before{left:-8px;width:8px}.ct-message{padding:10px}.ct-inlineButton,.ct-branchButton{width:40px;height:40px}.ct-branchNav{height:40px}.ct-dialogButton{min-height:44px}.ct-dialog{padding:16px}.ct-dialogText{min-height:180px}}
+[data-ct-editing=true]>:not(.ct-inlineEditor){display:none!important}.ct-inlineEditor{box-sizing:border-box;width:100%;min-width:0;padding:12px;border:1px solid var(--dsw-alias-border-l2-darkmode-thin,var(--dsw-alias-border-l2));border-radius:14px;color:var(--dsw-alias-label-primary);background:var(--dsw-specific-input-major,var(--dsw-alias-bg-base));box-shadow:var(--dsw-shadow-lv1)}.ct-inlineEditor[data-role=user]{width:min(640px,90%);margin-left:auto;border-radius:22px;background:var(--dsw-specific-bubble)}.ct-editorHeader{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px;margin-bottom:8px}.ct-editorTitle{color:var(--dsw-alias-label-secondary);font-size:12px;font-weight:650;line-height:18px}.ct-editorHelp{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:18px}.ct-editorText{display:block;width:100%;min-height:120px;max-height:min(50vh,420px);resize:vertical;padding:10px 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);font:inherit;font-size:15px;line-height:23px}.ct-editorFooter{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:10px;margin-top:10px}.ct-editorModel{display:grid;min-width:min(260px,100%);gap:4px;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}.ct-editorSelect{width:100%;min-height:36px;padding:6px 30px 6px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);font:inherit;font-size:13px}.ct-editorActions{display:flex;gap:8px;margin-left:auto}.ct-editorButton{min-height:36px;padding:7px 13px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;color:var(--dsw-alias-label-primary);background:transparent;font:inherit;font-size:13px;cursor:pointer}.ct-editorButton:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}.ct-editorButton[data-primary=true]{border-color:var(--dsw-alias-state-business-primary);color:#fff;background:var(--dsw-alias-state-business-primary)}.ct-editorButton[data-primary=true]:hover:not(:disabled){filter:brightness(1.08)}.ct-editorButton:disabled,.ct-editorSelect:disabled{opacity:.5;cursor:not-allowed}
+@media(max-width:600px){.ct-page{padding:18px 12px 36px}.ct-title{font-size:20px;line-height:28px}.ct-messageTree[data-fork=true],.ct-messageChildren[data-fork=true]{padding-left:16px}.ct-messageChildren[data-fork=true]{margin-left:8px}.ct-messageTree[data-fork=true]>.ct-messageItem:before,.ct-messageChildren[data-fork=true]>.ct-messageItem:before{left:-8px;width:8px}.ct-message{padding:10px}.ct-inlineButton,.ct-branchButton{width:40px;height:40px}.ct-branchNav{height:40px}.ct-inlineEditor[data-role=user]{width:100%}.ct-editorText{min-height:144px}.ct-editorModel{width:100%}.ct-editorActions{width:100%}.ct-editorButton{min-height:44px;flex:1}}
 @media(prefers-reduced-motion:reduce){.ct-message,.ct-inlineButton,.ct-branchButton{transition:none}}
 `
 
@@ -244,64 +246,127 @@ export function ConversationTreeView({ sessionId, useSession, loadNavigation, op
   )
 }
 
-function EditDialog({ action, initialText, busy, error, onCancel, onSubmit, t }) {
+function InlineEditor({ action, initialText, busy, error, directory, onCancel, onSubmit, t }) {
   const [text, setText] = useState(initialText)
   const textarea = useRef(null)
   const userEdit = action === 'edit-user'
+  const modelState = useSyncExternalStore(
+    listener => directory.store.subscribe(listener),
+    () => directory.store.getSnapshot(),
+  )
+  const [modelTouched, setModelTouched] = useState(false)
+  const [selection, setSelection] = useState(() => modelState.current === null
+    ? null
+    : plainModelSelection(modelState.current))
+  const choices = useMemo(() => modelState.groups.flatMap(group => group.models.map(model => ({
+    key: JSON.stringify([group.id, model.id]),
+    group: group.name,
+    label: model.name,
+    selection: {
+      provider: group.id,
+      model: model.id,
+      ...(model.reasoning?.defaultEffort === undefined
+        ? {}
+        : { reasoningEffort: model.reasoning.defaultEffort }),
+    },
+  }))), [modelState.groups])
+  const selectedKey = choices.find(choice => choice.selection.provider === selection?.provider
+    && choice.selection.model === selection?.model)?.key ?? ''
   useEffect(() => {
     textarea.current?.focus()
-    textarea.current?.select()
-    const onKeyDown = event => {
-      if (event.key === 'Escape' && !busy) onCancel()
+    textarea.current?.setSelectionRange(initialText.length, initialText.length)
+  }, [initialText])
+  useEffect(() => { void directory.load().catch(() => {}) }, [directory])
+  useEffect(() => {
+    if (!modelTouched && modelState.current !== null) {
+      setSelection(plainModelSelection(modelState.current))
     }
-    document.addEventListener('keydown', onKeyDown)
-    return () => { document.removeEventListener('keydown', onKeyDown) }
-  }, [busy, onCancel])
+  }, [modelState.current, modelTouched])
   const blank = text.trim() === ''
+  const modelStatus = modelState.error !== null
+    ? t('editor.modelError', { message: modelState.error })
+    : selection === null && modelState.status === 'loading'
+      ? t('editor.modelLoading')
+      : selection === null
+        ? t('editor.modelUnavailable')
+        : null
   return (
-    <div className="ct-overlay" onMouseDown={event => {
-      if (event.target === event.currentTarget && !busy) onCancel()
-    }}>
-      <section
-        className="ct-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="ct-dialog-title"
-        aria-describedby="ct-dialog-help"
-      >
-        <h2 className="ct-dialogTitle" id="ct-dialog-title">
-          {t(userEdit ? 'dialog.editUserTitle' : 'dialog.editAssistantTitle')}
-        </h2>
-        <p className="ct-dialogHelp" id="ct-dialog-help">{t('dialog.help')}</p>
-        <label className="ct-dialogLabel" htmlFor="ct-dialog-text">
-          {t(userEdit ? 'dialog.labelUser' : 'dialog.labelAssistant')}
-        </label>
+    <form
+      className="ct-inlineEditor"
+      data-role={userEdit ? 'user' : 'assistant'}
+      onKeyDown={event => {
+        if (event.key === 'Escape' && !busy) {
+          event.preventDefault()
+          onCancel()
+        }
+      }}
+      onSubmit={event => {
+        event.preventDefault()
+        if (!busy && !blank && selection !== null) onSubmit(text, selection)
+      }}
+    >
+      <div className="ct-editorHeader">
+        <span className="ct-editorTitle">{t(userEdit ? 'action.editUser' : 'action.editAssistant')}</span>
+        <span className="ct-editorHelp">{t('editor.help')}</span>
+      </div>
+      <label>
         <textarea
           ref={textarea}
-          id="ct-dialog-text"
-          className="ct-dialogText"
+          className="ct-editorText"
           value={text}
           disabled={busy}
           onChange={event => { setText(event.target.value) }}
+          aria-label={t(userEdit ? 'action.editUser' : 'action.editAssistant')}
         />
-        {blank && <p className="ct-error">{t('error.blank')}</p>}
-        {error !== null && <p className="ct-error" role="alert">{error}</p>}
-        <div className="ct-dialogActions">
-          <button type="button" className="ct-dialogButton" disabled={busy} onClick={onCancel}>
-            {t('dialog.cancel')}
+      </label>
+      {blank && <p className="ct-error">{t('error.blank')}</p>}
+      {error !== null && <p className="ct-error" role="alert">{error}</p>}
+      {modelStatus !== null && <p className="ct-error" role="alert">{modelStatus}</p>}
+      <div className="ct-editorFooter">
+        <label className="ct-editorModel">
+          <span>{t('editor.model')}</span>
+          <select
+            className="ct-editorSelect"
+            value={selectedKey}
+            disabled={busy || choices.length === 0}
+            onChange={event => {
+              const choice = choices.find(item => item.key === event.target.value)
+              if (choice === undefined) return
+              setModelTouched(true)
+              setSelection(choice.selection)
+            }}
+          >
+            {selectedKey === '' && (
+              <option value="">
+                {selection === null
+                  ? t(modelState.status === 'loading' ? 'editor.modelLoading' : 'editor.modelUnavailable')
+                  : `${selection.provider} / ${selection.model}`}
+              </option>
+            )}
+            {modelState.groups.map(group => (
+              <optgroup key={group.id} label={group.name}>
+                {choices.filter(choice => choice.selection.provider === group.id).map(choice => (
+                  <option key={choice.key} value={choice.key}>{choice.label}</option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+        </label>
+        <div className="ct-editorActions">
+          <button type="button" className="ct-editorButton" disabled={busy} onClick={onCancel}>
+            {t('editor.cancel')}
           </button>
           <button
-            type="button"
-            className="ct-dialogButton"
+            type="submit"
+            className="ct-editorButton"
             data-primary="true"
-            disabled={busy || blank}
-            onClick={() => { onSubmit(text) }}
+            disabled={busy || blank || selection === null}
           >
-            {t('dialog.save')}
+            {t('editor.save')}
           </button>
         </div>
-      </section>
-    </div>
+      </div>
+    </form>
   )
 }
 
@@ -338,7 +403,7 @@ function useBranchMutation({ sessionId, turn, createBranch, openBranch, t }) {
   const abort = useRef(null)
   useEffect(() => () => { abort.current?.abort() }, [])
 
-  const run = async (action, text, onCreated) => {
+  const run = async (action, text, modelSelection, onCreated) => {
     setBusy(true)
     setError(null)
     const controller = new AbortController()
@@ -349,6 +414,7 @@ function useBranchMutation({ sessionId, turn, createBranch, openBranch, t }) {
         action,
         turn,
         ...(text === undefined ? {} : { text }),
+        ...(modelSelection === undefined ? {} : { modelSelection }),
       }, controller.signal)
       if (!result?.ok) throw new Error(resultError(result))
       onCreated?.()
@@ -426,18 +492,26 @@ function EditButton({ kind = 'edit', label, disabled, onClick }) {
   )
 }
 
-export function UserBranchActions({ matched, sessionId, useSession, createBranch, loadNavigation, openBranch, t }) {
+export function UserBranchActions({ matched, sessionId, useSession, createBranch, loadNavigation, openBranch, getModelDirectory, t }) {
   const turn = matched.turn
   const userText = useSession(snapshot => turnUserText(snapshot, turn))
   const userNodeKey = useSession(snapshot => turnUserNodeKey(snapshot, turn))
   const running = useSession(snapshot => snapshot.running)
   const navigation = useBranchNavigation(loadNavigation, sessionId, turn, 'user', running)
   const [seat, setSeat] = useState(null)
-  const [dialog, setDialog] = useState(null)
+  const [editorSeat, setEditorSeat] = useState(null)
+  const [editing, setEditing] = useState(false)
   const mutation = useBranchMutation({ sessionId, turn, createBranch, openBranch, t })
   useEffect(() => {
-    setSeat(typeof document === 'undefined' ? null : findUserActionSeat(document, userNodeKey))
+    if (typeof document === 'undefined') return
+    setSeat(findUserActionSeat(document, userNodeKey))
+    setEditorSeat(findMessageEditSeat(document, userNodeKey))
   }, [userNodeKey])
+  useEffect(() => {
+    if (!editing || editorSeat === null) return
+    editorSeat.setAttribute('data-ct-editing', 'true')
+    return () => { editorSeat.removeAttribute('data-ct-editing') }
+  }, [editing, editorSeat])
 
   const controls = seat === null ? null : createPortal((
     <>
@@ -446,12 +520,12 @@ export function UserBranchActions({ matched, sessionId, useSession, createBranch
         disabled={mutation.busy || userText === ''}
         onClick={() => {
           mutation.setError(null)
-          setDialog({ action: 'edit-user', text: userText })
+          setEditing(true)
         }}
       />
       <BranchNavigator navigation={navigation} openBranch={openBranch} t={t} />
       {mutation.busy && <span className="ct-inlineStatus" role="status">{t('action.working')}</span>}
-      {mutation.error !== null && dialog === null && (
+      {mutation.error !== null && !editing && (
         <span className="ct-inlineError" role="alert" title={mutation.error}>{mutation.error}</span>
       )}
     </>
@@ -460,17 +534,20 @@ export function UserBranchActions({ matched, sessionId, useSession, createBranch
   return (
     <>
       {controls}
-      {dialog !== null && typeof document !== 'undefined' && createPortal((
-        <EditDialog
-          action={dialog.action}
-          initialText={dialog.text}
+      {editing && editorSeat !== null && createPortal((
+        <InlineEditor
+          action="edit-user"
+          initialText={userText}
           busy={mutation.busy}
           error={mutation.error}
-          onCancel={() => { setDialog(null); mutation.setError(null) }}
-          onSubmit={text => { void mutation.run(dialog.action, text, () => { setDialog(null) }) }}
+          directory={getModelDirectory(sessionId)}
+          onCancel={() => { setEditing(false); mutation.setError(null) }}
+          onSubmit={(text, modelSelection) => {
+            void mutation.run('edit-user', text, modelSelection, () => { setEditing(false) })
+          }}
           t={t}
         />
-      ), document.body)}
+      ), editorSeat)}
     </>
   )
 }
@@ -481,14 +558,25 @@ export function InterruptedUserBranchActions({ node, useSession, ...props }) {
   return <UserBranchActions matched={{ turn: node.data.turn }} useSession={useSession} {...props} />
 }
 
-export function AssistantBranchActions({ messageId, sessionId, useSession, createBranch, loadNavigation, openBranch, t }) {
+export function AssistantBranchActions({ messageId, sessionId, useSession, createBranch, loadNavigation, openBranch, getModelDirectory, t }) {
   const turn = useSession(snapshot => assistantMessageTurn(snapshot, messageId))
+  const assistantNodeKey = useSession(snapshot => assistantMessageNodeKey(snapshot, messageId))
   const userText = useSession(snapshot => turnUserText(snapshot, turn))
   const assistantText = useSession(snapshot => turnAssistantText(snapshot, turn))
   const running = useSession(snapshot => snapshot.running)
   const navigation = useBranchNavigation(loadNavigation, sessionId, turn, 'assistant', running)
-  const [dialog, setDialog] = useState(null)
+  const [editorSeat, setEditorSeat] = useState(null)
+  const [editing, setEditing] = useState(false)
   const mutation = useBranchMutation({ sessionId, turn, createBranch, openBranch, t })
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    setEditorSeat(findMessageEditSeat(document, assistantNodeKey))
+  }, [assistantNodeKey])
+  useEffect(() => {
+    if (!editing || editorSeat === null) return
+    editorSeat.setAttribute('data-ct-editing', 'true')
+    return () => { editorSeat.removeAttribute('data-ct-editing') }
+  }, [editing, editorSeat])
 
   return (
     <>
@@ -503,25 +591,28 @@ export function AssistantBranchActions({ messageId, sessionId, useSession, creat
         disabled={mutation.busy || assistantText === '' || !Number.isSafeInteger(turn)}
         onClick={() => {
           mutation.setError(null)
-          setDialog({ action: 'edit-assistant', text: assistantText })
+          setEditing(true)
         }}
       />
       <BranchNavigator navigation={navigation} openBranch={openBranch} t={t} />
       {mutation.busy && <span className="ct-inlineStatus" role="status">{t('action.working')}</span>}
-      {mutation.error !== null && dialog === null && (
+      {mutation.error !== null && !editing && (
         <span className="ct-inlineError" role="alert" title={mutation.error}>{mutation.error}</span>
       )}
-      {dialog !== null && typeof document !== 'undefined' && createPortal((
-        <EditDialog
-          action={dialog.action}
-          initialText={dialog.text}
+      {editing && editorSeat !== null && createPortal((
+        <InlineEditor
+          action="edit-assistant"
+          initialText={assistantText}
           busy={mutation.busy}
           error={mutation.error}
-          onCancel={() => { setDialog(null); mutation.setError(null) }}
-          onSubmit={text => { void mutation.run(dialog.action, text, () => { setDialog(null) }) }}
+          directory={getModelDirectory(sessionId)}
+          onCancel={() => { setEditing(false); mutation.setError(null) }}
+          onSubmit={(text, modelSelection) => {
+            void mutation.run('edit-assistant', text, modelSelection, () => { setEditing(false) })
+          }}
           t={t}
         />
-      ), document.body)}
+      ), editorSeat)}
     </>
   )
 }
@@ -596,7 +687,9 @@ export function apply(ctx) {
     ctx.sessions.open(sessionId)
   }
   const createBranch = async (payload, signal) => {
-    const modelSelection = await currentModelSelection(ctx, payload.sessionId)
+    const modelSelection = payload.modelSelection === undefined
+      ? await currentModelSelection(ctx, payload.sessionId)
+      : plainModelSelection(payload.modelSelection)
     const result = await ctx.connection.rpc.call(
       '/dsh-conversation-tree',
       'branch',
@@ -616,7 +709,12 @@ export function apply(ctx) {
     navigationCache.set(sessionId, request)
     return request
   }
-  const injectBranch = () => ({ createBranch, loadNavigation, openBranch })
+  const injectBranch = () => ({
+    createBranch,
+    loadNavigation,
+    openBranch,
+    getModelDirectory: sessionId => ctx.modelDirectories.directoryFor(sessionId),
+  })
   ctx.slots.inject('conversation.view', () => ctx.slots.register({
     name: 'conversation.view',
     id: 'branches',

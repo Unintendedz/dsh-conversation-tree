@@ -153,26 +153,40 @@ export function turnUserNodeKey(snapshot, turn) {
   return undefined
 }
 
-/** Turn addressed by the finalized assistant message action strip. */
-export function assistantMessageTurn(snapshot, messageId) {
+function assistantMessageNode(snapshot, messageId) {
   const nodes = snapshot?.chat?.nodes?.values?.()
   if (nodes === undefined) return undefined
   for (const node of nodes) {
     if (node?.kind === 'assistant-step' && node.data?.finalNode?.messageId === messageId) {
-      return nodeTurn(node)
+      return node
     }
   }
   return undefined
 }
 
-/** Locate the native IconActions row below one exact user message bubble. */
-export function findUserActionSeat(root, nodeKey) {
+/** Turn addressed by the finalized assistant message action strip. */
+export function assistantMessageTurn(snapshot, messageId) {
+  return nodeTurn(assistantMessageNode(snapshot, messageId))
+}
+
+/** Chat anchor key for the finalized assistant message action strip. */
+export function assistantMessageNodeKey(snapshot, messageId) {
+  return assistantMessageNode(snapshot, messageId)?.key
+}
+
+/** Locate one exact rendered Chat row by its stable conversation node key. */
+export function findMessageEditSeat(root, nodeKey) {
   if (root?.querySelectorAll === undefined || typeof nodeKey !== 'string') return null
   for (const row of root.querySelectorAll('[data-chat-anchor-key]')) {
-    if (row.getAttribute?.('data-chat-anchor-key') !== nodeKey) continue
-    return row.querySelector?.('[data-time-hover-root]')?.lastElementChild ?? null
+    if (row.getAttribute?.('data-chat-anchor-key') === nodeKey) return row
   }
   return null
+}
+
+/** Locate the native IconActions row below one exact user message bubble. */
+export function findUserActionSeat(root, nodeKey) {
+  return findMessageEditSeat(root, nodeKey)
+    ?.querySelector?.('[data-time-hover-root]')?.lastElementChild ?? null
 }
 
 /** Final visible assistant prose for a completed turn. */
