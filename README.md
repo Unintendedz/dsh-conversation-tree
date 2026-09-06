@@ -5,10 +5,12 @@ English | [中文](./README.zh.md)
 A DSH Web plugin for immutable conversation branches and message-level tree browsing:
 
 - **Regenerate**: create a child session immediately before the selected turn
-  and run the original user prompt again.
+  and replay all human messages from that turn in their original order, including
+  later steering instructions and attachments. Hidden runtime context is excluded.
 - **Edit a prompt**: the original user bubble becomes a compact inline editor,
   prefilled with its text and a model selector—no modal. Saving preserves its
-  non-text attachments and continues in a new child session. The action remains
+  non-text attachments, replaces only the first human message, retains later
+  steering messages unchanged, and continues in a new child session. The action remains
   available after generation is manually stopped, including interrupted steps
   that never receive a `turn/end` event.
 - **Edit a reply**: the original assistant message becomes the same inline
@@ -37,6 +39,14 @@ through inline switching and the tree. Child sessions record
 provider, model, and default reasoning effort selected in the inline editor.
 Regenerate uses the current session selection. Neither path reuses the
 historical target turn's model settings or changes the source session.
+Branch creation does not change the host default model. On DSH 0.1.1-rc.2,
+the plugin temporarily wraps `agentDefaultModel.saveSelection` and uses
+Node async-local scope to suppress only the branch selection's default save.
+The native session selection, picker, reasoning effort, and subsequent ordinary
+model switches keep their normal behavior; concurrent ordinary saves still run.
+The wrapper is removed after the operation, including failures, without replacing
+a later wrapper installed by another plugin. Hosts without this service interface
+report a model-selection error. This integration is verified against DSH 0.1.1-rc.2.
 
 Branches created by v0.4.3 or earlier have no provenance marker. After updating,
 those existing branches are shown as separate sidebar sessions; new plugin
@@ -50,7 +60,7 @@ branches collapse normally. No migration or session-log rewrite is performed.
 ## Install
 
 ```sh
-dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.5.0
+dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.5.1
 ```
 
 Restart the running DSH Web service. In a completed conversation, edit actions
@@ -65,7 +75,7 @@ available for browsing the complete message tree.
 Install the new tag, then restart the service:
 
 ```sh
-dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.5.0
+dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.5.1
 ```
 
 ## Uninstall

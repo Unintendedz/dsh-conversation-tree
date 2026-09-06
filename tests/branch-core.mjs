@@ -182,3 +182,36 @@ test('edit actions reject blank text and incomplete target turns', () => {
     error => error instanceof BranchInputError && error.code === 'turn-not-found',
   )
 })
+
+for (const action of ['regenerate', 'edit-user']) {
+  test(`${action} retains ordered human steers and attachments, excluding runtime context`, () => {
+    const events = conversation()
+    events.splice(10, 0, event('user/message', 10, {
+      id: 'runtime', role: 'user', source: { kind: 'plugin', plugin: '@deepseek-ai/dsh-system-prompt' },
+      content: [{ type: 'text', text: 'Hidden runtime context' }],
+    }, { surfaceOp: 'append' }))
+    events.splice(-1, 0,
+      event('step/start', 15, { turn: 2, step: 2 }),
+      event('user/message', 16, user('steer', [
+        { type: 'text', text: 'Make the balloon blue; under 30 words.' },
+        { type: 'image', attachment: { id: 'steer-image' } },
+      ]), { surfaceOp: 'append' }),
+      event('step/end', 17, { turn: 2, step: 2 }),
+    )
+    const before = structuredClone(events)
+    const plan = planBranch(events, { action, turn: 2, text: 'Edited first instruction' })
+    assert.deepEqual(plan.prompts.flatMap(prompt => prompt.content), [
+      ...(action === 'regenerate' ? [
+        { type: 'text', text: 'Second question' },
+        { type: 'image', attachment: { id: 'image-1' } },
+        { type: 'text', text: 'with context' },
+      ] : [
+        { type: 'text', text: 'Edited first instruction' },
+        { type: 'image', attachment: { id: 'image-1' } },
+      ]),
+      { type: 'text', text: 'Make the balloon blue; under 30 words.' },
+      { type: 'image', attachment: { id: 'steer-image' } },
+    ])
+    assert.deepEqual(events, before)
+  })
+}

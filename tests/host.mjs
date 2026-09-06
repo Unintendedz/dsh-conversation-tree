@@ -48,7 +48,7 @@ function harness({ cold = false } = {}) {
   const sourceSession = { id: 'source', header, events }
   const sourceAgent = { id: 'source', ctx: { kind: 'source-agent' }, session: sourceSession }
   const calls = {
-    create: [], events: [], prompts: [], attach: [], composeFrom: [], mount: [], listeners: [], selectModel: [], lifecycle: [],
+    create: [], events: [], prompts: [], attach: [], composeFrom: [], mount: [], listeners: [], selectModel: [], lifecycle: [], defaults: [],
   }
   const childAgent = {
     session: {
@@ -80,7 +80,9 @@ function harness({ cold = false } = {}) {
       return () => { record.disposed = true }
     },
   }
+  const agentDefaultModel = { async saveSelection(value) { calls.defaults.push(value) } }
   const ctx = {
+    agentDefaultModel,
     sessions: { get: id => !cold && id === 'source' ? sourceSession : undefined },
     sessionPersistence: {
       async load(id) {
@@ -98,7 +100,11 @@ function harness({ cold = false } = {}) {
     },
     apiProxy: {
       sessions: {
+        async models(request) {
+          return { rpcId: request.rpcId, result: { ok: true, value: { current: events[3].data.header.config } } }
+        },
         async selectModel(request) {
+          await agentDefaultModel.saveSelection(request.payload)
           calls.selectModel.push(request)
           calls.lifecycle.push(`model:${request.payload.sessionId}`)
           return {
@@ -109,7 +115,7 @@ function harness({ cold = false } = {}) {
       },
     },
     workspaceRegistry: { list: () => [workspace] },
-    get(service) { return service === 'agentPresets' ? presets : undefined },
+    get(service) { return service === 'agentPresets' ? presets : service === 'agentDefaultModel' ? agentDefaultModel : undefined },
   }
   return { ctx, calls, events, childCtx }
 }
@@ -295,4 +301,79 @@ test('apply exposes one trusted-host RPC and maps input errors to bad-request re
     ok: false,
     error: { code: 'bad-request', message: 'unknown dsh-conversation-tree endpoint "unknown"', details: {} },
   })
+})
+
+ test('regeneration queues distinct human messages before waking one turn', async () => {
+  const { ctx, calls, events } = harness()
+  events.splice(-1, 0, {
+    type: 'user/message', data: {
+      id: 'steer', role: 'user', source: { kind: 'user' },
+      content: [{ type: 'text', text: 'Use blue; under 30 words.' }],
+    },
+  })
+  const deliveries = []
+  const create = ctx.agents.create
+  ctx.agents.create = async options => {
+    const handle = await create(options)
+    handle.agent.send = (message, target, wakeup) => deliveries.push({ message, target, wakeup })
+    return handle
+  }
+  await createBranch(ctx, { sessionId: 'source', action: 'regenerate', turn: 1 })
+  assert.deepEqual(deliveries.map(row => [row.message.content[0].text, row.target, row.wakeup]), [
+    ['Original question', 'next-step', false],
+  ])
+  assert.deepEqual(calls.prompts.map(message => message.content[0].text), ['Use blue; under 30 words.'])
+ })
+
+test('branch selection preserves native child selection without saving host defaults', async () => {
+  const { ctx, calls } = harness()
+  const originalSave = ctx.agentDefaultModel.saveSelection
+  await createBranch(ctx, { sessionId: 'source', action: 'edit-assistant', turn: 1, text: 'Edited reply' })
+  assert.equal(calls.selectModel.length, 1)
+  assert.deepEqual(calls.defaults, [])
+  assert.equal(ctx.agentDefaultModel.saveSelection, originalSave)
+})
+
+test('regenerate without client selection uses current source selection instead of old turn config', async () => {
+  const { ctx, calls } = harness()
+  ctx.apiProxy.sessions.models = async request => {
+    assert.equal(request.payload.sessionId, 'source')
+    return { rpcId: request.rpcId, result: { ok: true, value: {
+      current: { provider: 'cloud', model: 'current', reasoningEffort: 'low' },
+    } } }
+  }
+  await createBranch(ctx, { sessionId: 'source', action: 'regenerate', turn: 1 })
+  assert.deepEqual(calls.selectModel[0].payload, {
+    sessionId: calls.selectModel[0].payload.sessionId,
+    provider: 'cloud', model: 'current', reasoningEffort: 'low',
+  })
+})
+
+test('native inbox claims every replayed human message in one ordered batch', {
+  skip: !process.env.DSH_NATIVE_ROOT && 'set DSH_NATIVE_ROOT for native inbox integration',
+}, async () => {
+  const { Inbox } = await import(`${process.env.DSH_NATIVE_ROOT}/node_modules/@deepseek-ai/dsh-agent/lib/index.js`)
+  const { ctx, events } = harness()
+  events.splice(-1, 0, { type: 'user/message', data: {
+    id: 'steer', role: 'user', source: { kind: 'user' },
+    content: [{ type: 'text', text: 'Use blue; under 30 words.' }],
+  } })
+  const session = { header: {}, events: [], append(type, data) {
+    const event = { type, data }; this.events.push(event); return event
+  } }
+  const inbox = new Inbox(session, { inserted() {}, discarded() {}, claimed() {} })
+  let claimed
+  const create = ctx.agents.create
+  ctx.agents.create = async options => {
+    const handle = await create(options)
+    handle.agent.send = (message, target) => inbox.append(target, message)
+    handle.agent.followup = message => {
+      inbox.append('next-turn', message)
+      claimed = inbox.claim('next-turn', 1)
+    }
+    return handle
+  }
+  await createBranch(ctx, { sessionId: 'source', action: 'regenerate', turn: 1 })
+  assert.deepEqual(claimed.map(message => message.content[0].text), ['Original question', 'Use blue; under 30 words.'])
+  assert.equal(inbox.hasPending, false)
 })

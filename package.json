@@ -1,6 +1,6 @@
 {
   "name": "dsh-conversation-tree",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "DSH web plugin for immutable regenerate/edit branches, inline switching, and a message-level conversation tree",
   "main": "lib/index.js",
   "scripts": {
