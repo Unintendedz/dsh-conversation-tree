@@ -39,24 +39,32 @@ test('failed operations restore the method without replacing a later wrapper', a
   await assert.rejects(withSessionModelSelection({ get: () => ({}) }, async () => {}), /requires DSH/)
 })
 
-// Optional installed-host integration: no profile is loaded, only public code.
-// The provider transport is synthetic; native proxy routing/selection stays real.
-test('native proxy keeps child picker and request selection while suppressing only branch defaults', {
-  skip: !process.env.DSH_NATIVE_ROOT && 'set DSH_NATIVE_ROOT to run installed-host integration',
+// Native Session commands, durable projection, and request selection stay real.
+// The provider catalog and Agent driver are synthetic; no profile is loaded.
+test('native Session commands preserve branch selection and concurrent ordinary defaults', {
+  skip: !process.env.DSH_NATIVE_ROOT && 'set DSH_NATIVE_ROOT for DSH 0.1.2 integration',
 }, async () => {
-  const { createApiProxy } = await import(pathToFileURL(`${process.env.DSH_NATIVE_ROOT}/node_modules/@deepseek-ai/dsh-host-apiproxy/lib/index.js`))
+  const root = process.env.DSH_NATIVE_ROOT
+  const nativeImport = path => import(pathToFileURL(`${root}/node_modules/@deepseek-ai/${path}`))
+  const { Context } = await nativeImport('cordis/lib/index.js')
+  const { SessionStore } = await nativeImport('dsh-session/lib/index.js')
+  const { SessionProjectionRegistry } = await nativeImport('dsh-session-projection/lib/index.js')
+  const { installModelSelectionProjection } = await nativeImport('dsh-api-session-controller/lib/types/model-selection-projection.js')
+  const { ApiSessionAgentController } = await nativeImport('dsh-api-session-controller/lib/types/agent.js')
+  const { SessionCommandController } = await nativeImport('dsh-api-session-controller/lib/types/commands.js')
+  const owner = new Context()
+  new SessionStore(owner)
+  new SessionProjectionRegistry(owner)
+  installModelSelectionProjection(owner)
   const saves = []
-  const effects = []
   const agents = new Map()
-  const service = { async saveSelection(value) { saves.push(value) } }
   const old = { provider: 'synthetic', model: 'old', reasoningEffort: 'high' }
   const next = { provider: 'synthetic', model: 'next', reasoningEffort: 'low' }
+  const service = { async saveSelection(value) { saves.push(value) }, currentSelection: () => old }
   const gate = deferred()
   const entered = deferred()
   let delayBranch = true
   const llm = {
-    listProviders: () => [{ id: 'synthetic', name: 'Synthetic' }],
-    listModels: async () => [],
     async resolveCallConfig(value) {
       if (delayBranch && value.model === 'next') { entered.resolve(); await gate.promise }
       return value
@@ -64,18 +72,18 @@ test('native proxy keeps child picker and request selection while suppressing on
   }
   const ctx = {
     agents: { get: id => agents.get(id), isOwnedBy: () => false },
-    sessions: { get: id => agents.get(id)?.session },
+    sessions: owner.sessions,
+    sessionProjections: owner.sessionProjections,
     llm,
-    userQuestions: { registerProvider: () => () => {} },
-    on: () => () => {}, inject() {},
-    effect(start) { effects.push(start()) },
+    agentDefaultModel: service,
+    typert: { lookups: { configure() {} }, contexts: { configureHost() {} } },
     get: key => key === 'agentDefaultModel' ? service : key === 'llm' ? llm : undefined,
   }
-  function agent(id) {
+  function agent(id, options) {
     const listeners = new Map()
     const value = {
       id,
-      session: { header: {}, requestHeader: () => ({ config: old }) },
+      session: owner.sessions.create(id, options),
       ctx: { on(event, callback) {
         const list = listeners.get(event) ?? []
         list.push(callback); listeners.set(event, list)
@@ -97,18 +105,19 @@ test('native proxy keeps child picker and request selection while suppressing on
   }
   const child = agent('child')
   agent('ordinary')
-  const api = createApiProxy(ctx, { defaultModelSelection: () => old, saveDefaultModelSelection: value => service.saveSelection(value), cwd: process.env.DSH_HOME })
-  const pick = (sessionId, selection) => api.sessions.selectModel({ rpcId: sessionId, payload: { sessionId, ...selection } })
+  const commands = new SessionCommandController(ctx, new ApiSessionAgentController(ctx), process.env.DSH_HOME)
+  ctx.sessionController = commands
+  const pick = (sessionId, selection) => commands.selectModel({ sessionId, ...selection })
+  const projected = session => owner.sessionProjections.snapshot(session, ['modelSelection']).values.modelSelection.next
   try {
     const branching = withSessionModelSelection(ctx, () => pick('child', next))
     await entered.promise
     const ordinary = { provider: 'synthetic', model: 'ordinary' }
-    assert.equal((await pick('ordinary', ordinary)).result.ok, true)
+    assert.deepEqual((await pick('ordinary', ordinary)).selected, ordinary)
     gate.resolve()
-    assert.equal((await branching).result.ok, true)
+    assert.deepEqual((await branching).selected, next)
     assert.deepEqual(saves, [ordinary])
-    const picker = await api.sessions.models({ rpcId: 'models', payload: { sessionId: 'child' } })
-    assert.deepEqual(picker.result.value.current, next)
+    assert.deepEqual(projected(child.session), next)
     assert.deepEqual((await child.request()).config, next)
     assert.deepEqual((await child.request()).assembly.variables, { provider: 'synthetic', model: 'next' })
     delayBranch = false
@@ -117,32 +126,31 @@ test('native proxy keeps child picker and request selection while suppressing on
     assert.deepEqual(saves, [ordinary, later])
     assert.deepEqual((await child.request()).config, later)
 
-    // Exercise seed-only branch creation through the real native proxy too.
-    child.session.header = { id: 'child' }
-    child.session.events = [
-      { type: 'turn/start', data: { turn: 1 } },
-      { type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Synthetic question' }] } },
-      { type: 'request/header', data: { header: { config: old } } },
-      { type: 'assistant/message', data: { turn: 1, message: { source: { kind: 'model', ...old }, content: [{ type: 'text', text: 'Synthetic answer' }] } } },
-      { type: 'turn/end', data: { turn: 1 } },
-    ]
-    ctx.apiProxy = api
+    child.session.append('turn/start', { turn: 1 })
+    child.session.append('step/start', { turn: 1, step: 1 })
+    child.session.append('user/message', { id: 'question', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Synthetic question' }] }, { surfaceOp: 'append' })
+    child.session.append('request/header', { header: { config: old } })
+    child.session.append('assistant/message', { turn: 1, step: 1, message: { id: 'answer', role: 'assistant', source: { kind: 'model', ...old }, content: [{ type: 'text', text: 'Synthetic answer' }] } }, { surfaceOp: 'append', sourceEventSeqs: [] })
+    child.session.append('step/end', { turn: 1, step: 1 })
+    child.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
     ctx.workspaceRegistry = { list: () => [] }
     ctx.agents.create = async options => {
-      const created = agent(options.sessionId)
-      created.session.header = options.meta
-      created.session.events = options.seed
+      const created = agent(options.sessionId, options)
       await options.setup(created.ctx)
       return { agent: created }
     }
     const branch = await createBranch(ctx, { sessionId: 'child', action: 'edit-assistant', turn: 1, text: 'Edited synthetic answer', modelSelection: next })
+    const branchAgent = agents.get(branch.sessionId)
     assert.equal(branch.mode, 'seed-only')
     assert.deepEqual(saves, [ordinary, later])
-    const branchPicker = await api.sessions.models({ rpcId: 'branch-models', payload: { sessionId: branch.sessionId } })
-    assert.deepEqual(branchPicker.result.value.current, next)
-    assert.deepEqual((await agents.get(branch.sessionId).request()).config, next)
+    assert.deepEqual(projected(branchAgent.session), next)
+    assert.deepEqual((await branchAgent.request()).config, next)
+    const ordinaryAfter = { provider: 'synthetic', model: 'after' }
+    await pick(branch.sessionId, ordinaryAfter)
+    assert.deepEqual(saves.at(-1), ordinaryAfter)
   } finally {
-    for (const dispose of effects.reverse()) dispose?.()
+    gate.resolve()
+    await owner.fiber.dispose()
   }
 })
 

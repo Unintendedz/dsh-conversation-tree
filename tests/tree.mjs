@@ -173,8 +173,11 @@ test('extracts editable visible text from one completed turn', () => {
 test('finds the native action row belonging to the exact user message seat', () => {
   const expected = { kind: 'native-actions' }
   const rows = [
-    { getAttribute: () => 'other', querySelector: () => ({ lastElementChild: { kind: 'wrong' } }) },
-    { getAttribute: () => 'u1', querySelector: () => ({ lastElementChild: expected }) },
+    { getAttribute: () => 'other', querySelector: () => ({ firstElementChild: { lastElementChild: { kind: 'wrong' } } }) },
+    { getAttribute: () => 'u1', querySelector: selector => {
+      assert.equal(selector, '[data-slot="conversation.chat.node"]')
+      return { firstElementChild: { lastElementChild: expected } }
+    } },
   ]
   const root = { querySelectorAll: selector => {
     assert.equal(selector, '[data-chat-anchor-key]')

@@ -50,12 +50,13 @@ export const interruptedTurnActionsDefinition = {
  * opts a session into folding. The returned ids are a client-only visibility
  * mask; no session is archived on the host.
  */
-export function logicalConversationArchiveIds(list, hostArchivedIds) {
+export function logicalConversationArchiveIds(list, hostArchivedIds, branchOwnership = new Map()) {
   const byId = list?.byId ?? {}
   const ids = Array.isArray(list?.ids) ? list.ids : Object.keys(byId)
   const hostArchived = new Set(hostArchivedIds)
   const families = new Map()
   const pluginBranch = id => byId[id]?.projectionValues?.[branchProjectionKey] === id
+    || branchOwnership.get(id) === true
 
   const rootFor = id => {
     const seen = new Set()
@@ -186,7 +187,7 @@ export function findMessageEditSeat(root, nodeKey) {
 /** Locate the native IconActions row below one exact user message bubble. */
 export function findUserActionSeat(root, nodeKey) {
   return findMessageEditSeat(root, nodeKey)
-    ?.querySelector?.('[data-time-hover-root]')?.lastElementChild ?? null
+    ?.querySelector?.('[data-slot="conversation.chat.node"]')?.firstElementChild?.lastElementChild ?? null
 }
 
 /** Final visible assistant prose for a completed turn. */

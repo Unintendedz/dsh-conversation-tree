@@ -45,7 +45,7 @@ function harness({ cold = false } = {}) {
     cwd: '/workspace',
     agentPreset: 'standard',
   }
-  const sourceSession = { id: 'source', header, events }
+  const sourceSession = { id: 'source', header, snapshotEvents: () => events, inheritedEventCount: 0 }
   const sourceAgent = { id: 'source', ctx: { kind: 'source-agent' }, session: sourceSession }
   const calls = {
     create: [], events: [], prompts: [], attach: [], composeFrom: [], mount: [], listeners: [], selectModel: [], lifecycle: [], defaults: [],
@@ -80,14 +80,18 @@ function harness({ cold = false } = {}) {
       return () => { record.disposed = true }
     },
   }
-  const agentDefaultModel = { async saveSelection(value) { calls.defaults.push(value) } }
+  const agentDefaultModel = {
+    async saveSelection(value) { calls.defaults.push(value) },
+    currentSelection: () => ({ provider: 'cloud', model: 'host-default' }),
+  }
+  const modelProjection = () => ({ values: { modelSelection: { lastUsed: null, next: events[3].data.header.config } } })
   const ctx = {
     agentDefaultModel,
     sessions: { get: id => !cold && id === 'source' ? sourceSession : undefined },
     sessionPersistence: {
       async load(id) {
         assert.equal(id, 'source')
-        return { meta: header, events }
+        return { meta: header, events, inheritedEventCount: 0 }
       },
     },
     agents: {
@@ -98,21 +102,17 @@ function harness({ cold = false } = {}) {
         return { agent: childAgent }
       },
     },
-    apiProxy: {
-      sessions: {
-        async models(request) {
-          return { rpcId: request.rpcId, result: { ok: true, value: { current: events[3].data.header.config } } }
-        },
-        async selectModel(request) {
-          await agentDefaultModel.saveSelection(request.payload)
-          calls.selectModel.push(request)
-          calls.lifecycle.push(`model:${request.payload.sessionId}`)
-          return {
-            rpcId: request.rpcId,
-            result: { ok: true, value: { selected: request.payload } },
-          }
-        },
+    sessionController: {
+      async selectModel(request) {
+        await agentDefaultModel.saveSelection(request)
+        calls.selectModel.push(request)
+        calls.lifecycle.push(`model:${request.sessionId}`)
+        return { selected: request }
       },
+    },
+    sessionProjections: {
+      snapshot: modelProjection,
+      restore: () => ({ snapshot: modelProjection() }),
     },
     workspaceRegistry: { list: () => [workspace] },
     get(service) { return service === 'agentPresets' ? presets : service === 'agentDefaultModel' ? agentDefaultModel : undefined },
@@ -123,7 +123,7 @@ function harness({ cold = false } = {}) {
 test('host plugin declares the services it actually needs', () => {
   assert.equal(name, 'dsh-conversation-tree')
   assert.deepEqual(inject, [
-    'connection', 'agents', 'sessions', 'sessionPersistence', 'workspaceRegistry', 'apiProxy',
+    'connection', 'agents', 'sessions', 'sessionPersistence', 'workspaceRegistry', 'sessionController', 'sessionProjections',
   ])
 })
 
@@ -144,17 +144,15 @@ test('edit-user creates one physical child using the model selected when edit wa
     ignorable: true,
   }])
   assert.deepEqual(calls.create[0].meta, {
-    cwd: '/workspace', parentSession: 'source', seedLength: 0, agentPreset: 'standard',
+    cwd: '/workspace', parentSession: 'source', isSeeded: true, agentPreset: 'standard',
   })
+  assert.equal(calls.create[0].inheritedEventCount, 0)
   assert.deepEqual(calls.create[0].agentOptions, { provider: 'cloud', model: 'model-b' })
   assert.deepEqual(calls.composeFrom, [{ childCtx, parentCtx: { kind: 'source-agent' } }])
   assert.deepEqual(calls.mount, [])
   assert.deepEqual(calls.attach, ['session-child-uuid'])
   assert.deepEqual(calls.selectModel, [{
-    rpcId: 'dsh-conversation-tree:session-child-uuid',
-    payload: {
-      sessionId: 'session-child-uuid', provider: 'cloud', model: 'model-b', reasoningEffort: 'max',
-    },
+    sessionId: 'session-child-uuid', provider: 'cloud', model: 'model-b', reasoningEffort: 'max',
   }])
   assert.deepEqual(calls.lifecycle, [
     'model:session-child-uuid', 'attach:session-child-uuid',
@@ -182,13 +180,13 @@ test('a cold assistant edit mounts the recorded preset and never runs the model'
   assert.equal(calls.create[0].seed[4].data.message.id, 'edited-message')
   assert.deepEqual(calls.create[0].seed.at(-1), {
     type: 'dsh-conversation-tree/branch',
-    seq: calls.create[0].meta.seedLength,
+    seq: calls.create[0].inheritedEventCount,
     time: calls.create[0].seed.at(-1).time,
     data: { version: 1, sessionId: 'session-cold-child' },
     ignorable: true,
   })
   assert.deepEqual(calls.create[0].agentOptions, { provider: 'cloud', model: 'model-b' })
-  assert.equal(calls.selectModel[0].payload.provider, 'cloud')
+  assert.equal(calls.selectModel[0].provider, 'cloud')
 })
 
 test('a current model selection without reasoning does not inherit the old effort', async () => {
@@ -198,7 +196,7 @@ test('a current model selection without reasoning does not inherit the old effor
     modelSelection: { provider: 'cloud', model: 'model-b' },
   }, { randomUUID: () => 'default-effort', messageUUID: () => 'default-effort-message' })
 
-  assert.deepEqual(calls.selectModel[0].payload, {
+  assert.deepEqual(calls.selectModel[0], {
     sessionId: 'session-default-effort', provider: 'cloud', model: 'model-b',
   })
 })
@@ -219,10 +217,12 @@ test('navigation inspects cold children without resuming them and returns the cu
   const root = {
     id: 'source',
     header: { id: 'source', createdAt: 1 },
-    events: firstTurn(),
+    snapshotEvents: firstTurn,
+    inheritedEventCount: 0,
   }
   const cold = {
-    meta: { id: 'regen', parentSession: 'source', seedLength: 0, createdAt: 2 },
+    meta: { id: 'regen', parentSession: 'source', isSeeded: true, createdAt: 2 },
+    inheritedEventCount: 0,
     events: [
       { type: 'session/end-seed', seq: 0, time: 8, data: {} },
       { type: 'turn/start', seq: 1, time: 9, data: { turn: 1 } },
@@ -336,31 +336,58 @@ test('branch selection preserves native child selection without saving host defa
 
 test('regenerate without client selection uses current source selection instead of old turn config', async () => {
   const { ctx, calls } = harness()
-  ctx.apiProxy.sessions.models = async request => {
-    assert.equal(request.payload.sessionId, 'source')
-    return { rpcId: request.rpcId, result: { ok: true, value: {
-      current: { provider: 'cloud', model: 'current', reasoningEffort: 'low' },
+  ctx.sessionProjections.snapshot = session => {
+    assert.equal(session.id, 'source')
+    return { values: { modelSelection: {
+      lastUsed: null, next: { provider: 'cloud', model: 'current', reasoningEffort: 'low' },
     } } }
   }
   await createBranch(ctx, { sessionId: 'source', action: 'regenerate', turn: 1 })
-  assert.deepEqual(calls.selectModel[0].payload, {
-    sessionId: calls.selectModel[0].payload.sessionId,
+  assert.deepEqual(calls.selectModel[0], {
+    sessionId: calls.selectModel[0].sessionId,
     provider: 'cloud', model: 'current', reasoningEffort: 'low',
   })
+})
+
+test('cold regeneration reads the durable next model without activating the source', async () => {
+  const { ctx, calls } = harness({ cold: true })
+  ctx.sessionProjections.restore = (_checkpoint, events, from, header, inherited) => {
+    assert.equal(header.id, 'source')
+    assert.equal(from, 0)
+    assert.equal(inherited, 0)
+    assert.equal(events[3].data.header.config.model, 'model-a')
+    return { snapshot: { values: { modelSelection: {
+      lastUsed: null, next: { provider: 'cloud', model: 'pending-after-restart' },
+    } } } }
+  }
+  await createBranch(ctx, { sessionId: 'source', action: 'regenerate', turn: 1 })
+  assert.equal(calls.selectModel[0].model, 'pending-after-restart')
+  assert.deepEqual(calls.composeFrom, [])
+})
+
+test('model selection errors remain actionable and restore ordinary default saves', async () => {
+  const { ctx, calls } = harness()
+  const originalSave = ctx.agentDefaultModel.saveSelection
+  ctx.sessionController.selectModel = async () => { throw new Error('synthetic provider unavailable') }
+  await assert.rejects(createBranch(ctx, {
+    sessionId: 'source', action: 'regenerate', turn: 1,
+    modelSelection: { provider: 'cloud', model: 'unavailable' },
+  }), error => error.code === 'model-selection-failed' && error.message.includes('synthetic provider unavailable'))
+  assert.equal(ctx.agentDefaultModel.saveSelection, originalSave)
+  assert.deepEqual(calls.prompts, [])
 })
 
 test('native inbox claims every replayed human message in one ordered batch', {
   skip: !process.env.DSH_NATIVE_ROOT && 'set DSH_NATIVE_ROOT for native inbox integration',
 }, async () => {
   const { Inbox } = await import(`${process.env.DSH_NATIVE_ROOT}/node_modules/@deepseek-ai/dsh-agent/lib/index.js`)
+  const { Session } = await import(`${process.env.DSH_NATIVE_ROOT}/node_modules/@deepseek-ai/dsh-session/lib/index.js`)
   const { ctx, events } = harness()
   events.splice(-1, 0, { type: 'user/message', data: {
     id: 'steer', role: 'user', source: { kind: 'user' },
     content: [{ type: 'text', text: 'Use blue; under 30 words.' }],
   } })
-  const session = { header: {}, events: [], append(type, data) {
-    const event = { type, data }; this.events.push(event); return event
-  } }
+  const session = new Session('synthetic-inbox-claim')
   const inbox = new Inbox(session, { inserted() {}, discarded() {}, claimed() {} })
   let claimed
   const create = ctx.agents.create
@@ -376,4 +403,28 @@ test('native inbox claims every replayed human message in one ordered batch', {
   await createBranch(ctx, { sessionId: 'source', action: 'regenerate', turn: 1 })
   assert.deepEqual(claimed.map(message => message.content[0].text), ['Original question', 'Use blue; under 30 words.'])
   assert.equal(inbox.hasPending, false)
+})
+
+
+test('cold branch provenance uses read-only inspection and distinguishes inherited native-fork markers', async () => {
+  const { branchProvenance } = await import('../lib/index.js')
+  assert.equal(typeof branchProvenance, 'function')
+  const inspected = []
+  const marker = { type: 'dsh-conversation-tree/branch', data: { version: 1, sessionId: 'child' } }
+  const ctx = {
+    sessions: { get: () => undefined },
+    sessionPersistence: {
+      async load() { throw new Error('navigation must not resume a session') },
+      async inspect(id) {
+        inspected.push(id)
+        if (id === 'missing') throw new Error('missing')
+        return { meta: { id, parentSession: 'root' }, inheritedEventCount: 0, events: [marker] }
+      },
+    },
+  }
+  assert.deepEqual(await branchProvenance(ctx, { sessionIds: ['child', 'native-fork', 'missing', 'child'] }), {
+    child: true, 'native-fork': false,
+  })
+  assert.deepEqual(inspected.sort(), ['child', 'missing', 'native-fork'])
+  await assert.rejects(branchProvenance(ctx, { sessionIds: [''] }), /non-empty/)
 })

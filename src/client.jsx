@@ -20,7 +20,6 @@ export {
 } from './tree.js'
 
 const NS = 'dsh-conversation-tree'
-const logicalConversationProjection = Symbol('dsh-conversation-tree:logical-conversations')
 
 const zh = {
   'view.tree': '树',
@@ -492,10 +491,10 @@ function EditButton({ kind = 'edit', label, disabled, onClick }) {
   )
 }
 
-export function UserBranchActions({ matched, sessionId, useSession, createBranch, loadNavigation, openBranch, getModelDirectory, t }) {
+export function UserBranchActions({ matched, sessionId, useSession, useChat, createBranch, loadNavigation, openBranch, getModelDirectory, t }) {
   const turn = matched.turn
-  const userText = useSession(snapshot => turnUserText(snapshot, turn))
-  const userNodeKey = useSession(snapshot => turnUserNodeKey(snapshot, turn))
+  const userText = useChat(chat => turnUserText({ chat }, turn))
+  const userNodeKey = useChat(chat => turnUserNodeKey({ chat }, turn))
   const running = useSession(snapshot => snapshot.running)
   const navigation = useBranchNavigation(loadNavigation, sessionId, turn, 'user', running)
   const [seat, setSeat] = useState(null)
@@ -558,11 +557,11 @@ export function InterruptedUserBranchActions({ node, useSession, ...props }) {
   return <UserBranchActions matched={{ turn: node.data.turn }} useSession={useSession} {...props} />
 }
 
-export function AssistantBranchActions({ messageId, sessionId, useSession, createBranch, loadNavigation, openBranch, getModelDirectory, t }) {
-  const turn = useSession(snapshot => assistantMessageTurn(snapshot, messageId))
-  const assistantNodeKey = useSession(snapshot => assistantMessageNodeKey(snapshot, messageId))
-  const userText = useSession(snapshot => turnUserText(snapshot, turn))
-  const assistantText = useSession(snapshot => turnAssistantText(snapshot, turn))
+export function AssistantBranchActions({ messageId, sessionId, useSession, useChat, createBranch, loadNavigation, openBranch, getModelDirectory, t }) {
+  const turn = useChat(chat => assistantMessageTurn({ chat }, messageId))
+  const assistantNodeKey = useChat(chat => assistantMessageNodeKey({ chat }, messageId))
+  const userText = useChat(chat => turnUserText({ chat }, turn))
+  const assistantText = useChat(chat => turnAssistantText({ chat }, turn))
   const running = useSession(snapshot => snapshot.running)
   const navigation = useBranchNavigation(loadNavigation, sessionId, turn, 'assistant', running)
   const [editorSeat, setEditorSeat] = useState(null)
@@ -627,25 +626,74 @@ function sameIds(left, right) {
 }
 
 function installLogicalConversationProjection(ctx) {
+  const list = ctx.workspaces.list
+  const read = list.getSnapshot
+  const subscribe = list.subscribe
+  const branchOwnership = new Map()
+  const requested = new Set()
+  const listeners = new Set()
+  const controller = new AbortController()
+  let ownershipVersion = 0
+  let previousVersion = -1
+  let previousWorkspace
+  let previousSessions
+  let projected
   const project = () => {
+    const workspace = read.call(list)
     const sessions = ctx.sessions.list.getSnapshot()
-    const workspace = ctx.workspaces.list.getSnapshot()
-    const prior = workspace[logicalConversationProjection]
-    const hostArchivedIds = prior?.hostArchivedIds ?? workspace.archivedSessionIds ?? []
-    const archivedSessionIds = logicalConversationArchiveIds(sessions, hostArchivedIds)
-    if (sameIds(archivedSessionIds, workspace.archivedSessionIds ?? [])) return
-    const next = { ...workspace, archivedSessionIds }
-    Object.defineProperty(next, logicalConversationProjection, {
-      value: { hostArchivedIds: [...hostArchivedIds] },
-    })
-    ctx.workspaces.list.set(next)
+    if (workspace === previousWorkspace && sessions === previousSessions && ownershipVersion === previousVersion) return projected
+    const archivedSessionIds = logicalConversationArchiveIds(sessions, workspace.archivedSessionIds ?? [], branchOwnership)
+    projected = sameIds(archivedSessionIds, workspace.archivedSessionIds ?? [])
+      ? workspace : { ...workspace, archivedSessionIds }
+    previousWorkspace = workspace
+    previousSessions = sessions
+    previousVersion = ownershipVersion
+    return projected
   }
-  const disposeSessions = ctx.sessions.list.subscribe(project)
-  const disposeWorkspaces = ctx.workspaces.list.subscribe(project)
-  project()
+  const observe = listener => {
+    const disposeWorkspaces = subscribe.call(list, listener)
+    const disposeSessions = ctx.sessions.list.subscribe(listener)
+    listeners.add(listener)
+    return () => { disposeWorkspaces(); disposeSessions(); listeners.delete(listener) }
+  }
+  const resolveOwnership = () => {
+    const sessions = ctx.sessions.list.getSnapshot()
+    const missing = sessions.ids.filter(id => {
+      const row = sessions.byId[id]
+      return row?.parentId !== undefined && row.origin !== 'subagent'
+        && row.projectionValues?.[NS] === undefined && !requested.has(id)
+    })
+    for (let offset = 0; offset < missing.length; offset += 64) {
+      const sessionIds = missing.slice(offset, offset + 64)
+      for (const id of sessionIds) requested.add(id)
+      void ctx.connection.rpc.call('/dsh-conversation-tree', 'provenance', { sessionIds }, controller.signal)
+        .then(result => {
+          if (controller.signal.aborted) return
+          if (!result?.ok) throw new Error(resultError(result))
+          for (const id of sessionIds) {
+            if (typeof result.value?.[id] === 'boolean') branchOwnership.set(id, result.value[id])
+            else requested.delete(id)
+          }
+          ownershipVersion++
+          for (const listener of listeners) listener()
+        })
+        .catch(error => {
+          for (const id of sessionIds) requested.delete(id)
+          if (!controller.signal.aborted) console.warn('dsh-conversation-tree: branch provenance unavailable', error)
+        })
+    }
+  }
+  // Project the read face; the Controller's Host-authoritative model stays intact.
+  list.getSnapshot = project
+  list.subscribe = observe
+  const stopOwnership = ctx.sessions.list.subscribe(resolveOwnership)
+  resolveOwnership()
   return () => {
-    disposeSessions()
-    disposeWorkspaces()
+    controller.abort()
+    stopOwnership()
+    listeners.clear()
+    if (list.getSnapshot === project) list.getSnapshot = read
+    if (list.subscribe === observe) list.subscribe = subscribe
   }
 }
 
@@ -668,7 +716,7 @@ async function currentModelSelection(ctx, sessionId) {
 }
 
 export const inject = [
-  'slots', 'sessions', 'workspaces', 'locale', 'connection', 'conversationEvents', 'modelDirectories',
+  'slots', 'sessions', 'workspaces', 'locale', 'connection', 'uiConversation', 'modelDirectories',
 ]
 
 export function apply(ctx) {
@@ -677,7 +725,7 @@ export function apply(ctx) {
   let pendingChatSession = null
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-conversation-tree: dictionaries')
   ctx.effect(() => installLogicalConversationProjection(ctx), 'dsh-conversation-tree: logical conversations')
-  ctx.conversationEvents.register(interruptedTurnActionsDefinition)
+  ctx.uiConversation.events.register(interruptedTurnActionsDefinition)
   const openBranch = async sessionId => {
     if (ctx.sessions.list.getSnapshot().byId[sessionId] === undefined) await ctx.sessions.refresh()
     if (ctx.sessions.list.getSnapshot().byId[sessionId] === undefined) {

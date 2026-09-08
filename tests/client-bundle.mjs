@@ -112,8 +112,9 @@ function workspaceProjection(initial = { archivedSessionIds: [] }) {
     list: {
       getSnapshot: () => snapshot,
       subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
-      set(next) { snapshot = next; for (const listener of listeners) listener() },
     },
+    hostSnapshot: () => snapshot,
+    hostUpdate(next) { snapshot = next; for (const listener of listeners) listener() },
   }
 }
 
@@ -122,7 +123,7 @@ test('browser artifact hands off a zero-surprise DSH client plugin', async () =>
   assert.equal(handoff.id, 'dsh-conversation-tree')
   assert.equal(typeof exports.apply, 'function')
   assert.deepEqual(Array.from(exports.inject), [
-    'slots', 'sessions', 'workspaces', 'locale', 'connection', 'conversationEvents', 'modelDirectories',
+    'slots', 'sessions', 'workspaces', 'locale', 'connection', 'uiConversation', 'modelDirectories',
   ])
   assert.equal(typeof exports.conversationTreeStats, 'function')
   assert.equal(typeof exports.selectTurnActions, 'function')
@@ -141,9 +142,9 @@ test('client apply puts prompt editing on the user turn and reply actions in the
       register(namespace, dictionaries) { localeCalls.push({ namespace, dictionaries }); return () => {} },
       bind() { return key => key },
     },
-    conversationEvents: {
+    uiConversation: { events: {
       register(definition) { definitions.push(definition); return () => {} },
-    },
+    } },
     modelDirectories: { directoryFor() { throw new Error('not used') } },
     workspaces: workspaceProjection(),
     slots: {
@@ -193,10 +194,16 @@ test('client apply puts prompt editing on the user turn and reply actions in the
 
 test('client projection folds plugin branches without hiding native forks', async () => {
   const { exports } = await loadBundle()
-  const workspaces = workspaceProjection({ items: [], archivedSessionIds: ['host-archived'] })
+  const initial = { items: [], archivedSessionIds: ['host-archived'] }
+  const workspaces = workspaceProjection(initial)
+  const originalRead = workspaces.list.getSnapshot
+  const originalSubscribe = workspaces.list.subscribe
+  const disposers = []
+  let current = 'child'
+  const sessionListeners = new Set()
   const ctx = {
-    effect(start) { return start() },
-    conversationEvents: { register: () => () => {} },
+    effect(start) { const dispose = start(); disposers.push(dispose); return dispose },
+    uiConversation: { events: { register: () => () => {} } },
     modelDirectories: { directoryFor() { throw new Error('not used') } },
     workspaces,
     locale: { register: () => () => {}, bind: () => key => key },
@@ -209,7 +216,7 @@ test('client projection folds plugin branches without hiding native forks', asyn
       list: {
         getSnapshot: () => ({
           ids: ['root', 'child', 'native-fork'],
-          current: 'child',
+          current,
           byId: {
             root: { id: 'root', updatedAt: 1 },
             child: {
@@ -222,7 +229,7 @@ test('client projection folds plugin branches without hiding native forks', asyn
             },
           },
         }),
-        subscribe: () => () => {},
+        subscribe(listener) { sessionListeners.add(listener); return () => sessionListeners.delete(listener) },
       },
       refresh: async () => {},
       open() {},
@@ -235,6 +242,24 @@ test('client projection folds plugin branches without hiding native forks', asyn
   assert.deepEqual(Array.from(workspaces.list.getSnapshot().archivedSessionIds), [
     'host-archived', 'root',
   ])
+  assert.equal(workspaces.hostSnapshot(), initial, 'view projection must not mutate the Host workspace snapshot')
+  let invalidations = 0
+  const unsubscribe = workspaces.list.subscribe(() => invalidations++)
+  current = 'root'
+  for (const listener of sessionListeners) listener()
+  assert.equal(invalidations, 1)
+  assert.deepEqual(Array.from(workspaces.list.getSnapshot().archivedSessionIds), ['host-archived', 'child'])
+  const archived = { items: [], archivedSessionIds: ['host-archived', 'root'] }
+  workspaces.hostUpdate(archived)
+  assert.equal(invalidations, 2)
+  assert.deepEqual(Array.from(workspaces.list.getSnapshot().archivedSessionIds), ['host-archived', 'root', 'child'])
+  assert.equal(workspaces.hostSnapshot(), archived)
+  unsubscribe()
+  for (const dispose of disposers.reverse()) dispose?.()
+  assert.equal(workspaces.list.getSnapshot, originalRead)
+  assert.equal(workspaces.list.subscribe, originalSubscribe)
+  assert.equal(workspaces.list.getSnapshot(), archived)
+  assert.equal(sessionListeners.size, 0)
 })
 
 test('injected branch transport refreshes only when the pushed child is not listed yet', async () => {
@@ -244,7 +269,7 @@ test('injected branch transport refreshes only when the pushed child is not list
   const sessionStore = {}
   const ctx = {
     effect(start) { return start() },
-    conversationEvents: { register: () => () => {} },
+    uiConversation: { events: { register: () => () => {} } },
     modelDirectories: {
       directoryFor(id) {
         assert.equal(id, 'source')
@@ -305,7 +330,7 @@ test('injected branch transport preserves an explicitly selected edit model', as
   const sessionStore = {}
   const ctx = {
     effect(start) { return start() },
-    conversationEvents: { register: () => () => {} },
+    uiConversation: { events: { register: () => () => {} } },
     modelDirectories: {
       directoryFor() { throw new Error('explicit selection must not read the current model') },
     },
@@ -356,8 +381,8 @@ test('prompt editing mounts over the original message instead of opening a body 
     setAttribute(name, value) { attributes.set(name, value) },
     removeAttribute(name) { attributes.delete(name) },
     querySelector(selector) {
-      assert.equal(selector, '[data-time-hover-root]')
-      return { lastElementChild: actionSeat }
+      assert.equal(selector, '[data-slot="conversation.chat.node"]')
+      return { firstElementChild: { lastElementChild: actionSeat } }
     },
   }
   const body = { kind: 'document-body' }
@@ -386,7 +411,8 @@ test('prompt editing mounts over the original message instead of opening a body 
   const props = {
     matched: { turn: 3 },
     sessionId: 'source',
-    useSession: select => select(snapshot),
+    useSession: select => select({ running: snapshot.running }),
+    useChat: select => select(snapshot.chat),
     createBranch: async () => ({ ok: true, value: { sessionId: 'child' } }),
     loadNavigation: async () => ({ ok: true, value: { user: {}, assistant: {} } }),
     openBranch: async () => {},
@@ -454,7 +480,8 @@ test('reply editing mounts over the original assistant message', async () => {
   const props = {
     messageId: 'reply-final',
     sessionId: 'source',
-    useSession: select => select(snapshot),
+    useSession: select => select({ running: snapshot.running }),
+    useChat: select => select(snapshot.chat),
     createBranch: async () => ({ ok: true, value: { sessionId: 'child' } }),
     loadNavigation: async () => ({ ok: true, value: { user: {}, assistant: {} } }),
     openBranch: async () => {},
@@ -487,7 +514,7 @@ test('tree reloads navigation when a generating branch settles', async () => {
   let navigationCalls = 0
   const ctx = {
     effect(start) { return start() },
-    conversationEvents: { register: () => () => {} },
+    uiConversation: { events: { register: () => () => {} } },
     modelDirectories: { directoryFor() { throw new Error('not used') } },
     workspaces: workspaceProjection(),
     locale: { register: () => () => {}, bind: () => key => key },
@@ -536,7 +563,7 @@ test('inline branch navigation activates Chat in the target session', async () =
   const sessionStore = {}
   const ctx = {
     effect(start) { return start() },
-    conversationEvents: { register: () => () => {} },
+    uiConversation: { events: { register: () => () => {} } },
     modelDirectories: { directoryFor() { throw new Error('not used') } },
     workspaces: workspaceProjection(),
     locale: { register: () => () => {}, bind: () => key => key },
@@ -573,4 +600,41 @@ test('inline branch navigation activates Chat in the target session', async () =
     { type: 'open', id: 'child' },
     { type: 'view', view: 'chat' },
   ])
+})
+
+test('cold seeded branches fold after a bounded provenance read without changing native forks or Host archives', async () => {
+  const { exports } = await loadBundle()
+  const raw = { items: [], archivedSessionIds: [] }
+  const workspaces = workspaceProjection(raw)
+  const list = { ids: ['root', 'child', 'native'], current: 'root', byId: {
+    root: { id: 'root', updatedAt: 1 },
+    child: { id: 'child', parentId: 'root', updatedAt: 2 },
+    native: { id: 'native', parentId: 'child', updatedAt: 3 },
+  } }
+  const requests = []
+  const cleanups = []
+  const ctx = {
+    effect(start) { const dispose = start(); cleanups.push(dispose); return dispose },
+    sessions: { list: { getSnapshot: () => list, subscribe: () => () => {} } },
+    workspaces,
+    uiConversation: { events: { register: () => () => {} } },
+    locale: { register: () => () => {}, bind: () => key => key },
+    slots: { inject(_key, start) { return start() }, entries: () => [{ store: {} }], register: () => () => {} },
+    connection: { rpc: { async call(channel, endpoint, payload) {
+      requests.push({ channel, endpoint, ids: Array.from(payload.sessionIds) })
+      return { ok: true, value: { child: true, native: false } }
+    } } },
+  }
+  exports.apply(ctx)
+  let invalidations = 0
+  const dispose = workspaces.list.subscribe(() => invalidations++)
+  assert.deepEqual(Array.from(workspaces.list.getSnapshot().archivedSessionIds), [])
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(requests, [{ channel: '/dsh-conversation-tree', endpoint: 'provenance', ids: ['child', 'native'] }])
+  assert.deepEqual(Array.from(workspaces.list.getSnapshot().archivedSessionIds), ['child'])
+  assert.equal(workspaces.hostSnapshot(), raw)
+  assert.equal(invalidations, 1)
+  assert.equal(workspaces.list.getSnapshot(), workspaces.list.getSnapshot(), 'unchanged projection must retain snapshot identity')
+  dispose()
+  for (const cleanup of cleanups.reverse()) cleanup?.()
 })

@@ -14,19 +14,21 @@
 
 每个不可变分支在底层仍保存为物理子 Session，因此不会重写源历史；这只是实现细节。插件通过持久化来源标记，把客户端侧栏折叠严格限制在插件创建的分支上；它不会真正归档或删除任何版本，从插件分支继续执行原生 Fork 时也仍会显示独立会话。所有插件分支仍可通过内联切换和消息树访问。子 Session 会记录 `parentSession`，继承源会话的工作目录与 preset，并采用内联编辑器中选中的 provider、模型及该模型的默认推理强度；重新生成则采用源会话当前的模型选择。两种路径都不会复用目标旧轮次的模型设置，也不会修改源会话。
 
-创建分支不会修改宿主默认模型。在 DSH 0.1.1-rc.2 上，插件临时包装 `agentDefaultModel.saveSelection`，通过 Node 异步局部作用域仅抑制本次分支模型选择的默认值保存。原生会话模型选择、选择器、推理强度及后续普通模型切换保持正常行为，并发的普通默认值保存仍会执行。操作结束或失败后会移除包装，且不会覆盖其他插件随后安装的包装。不具备该服务接口的宿主会报告模型选择错误；该集成已针对 DSH 0.1.1-rc.2 验证。
+创建分支不会修改宿主默认模型。在 DSH 0.1.2-rc.1 上，插件临时包装 `agentDefaultModel.saveSelection`，通过 Node 异步局部作用域仅抑制本次分支模型选择的默认值保存。原生会话模型选择、选择器、推理强度及后续普通模型切换保持正常行为，并发的普通默认值保存仍会执行。操作结束或失败后会移除包装，且不会覆盖其他插件随后安装的包装。不具备该服务接口的宿主会报告模型选择错误；该集成已针对 DSH 0.1.2-rc.1 验证。
 
 v0.4.3 及更早版本创建的分支没有来源标记。更新后，这些既有分支会安全地显示为独立侧栏 Session；新创建的插件分支会正常折叠。插件不会迁移或重写任何既有 Session 日志。
 
 ## 要求
 
-- DSH `0.1.1-rc.2`
+- DSH `0.1.2-rc.1`
 - Web profile（下面以 `web` 为例）
+
+`0.6.0` 迁移到 DSH 的 Session Controller、持久化模型选择投影和 `uiConversation.events` 浏览器接口。运行中的历史通过事件快照读取；子会话的继承事件数量与 header 分开记录，重启后仍能正确切换分支。此版本要求 DSH `0.1.2-rc.1`，旧版 DSH 请继续使用插件 `0.5.1`。浏览器通过 `useChat` 读取聊天内容，并在只读工作区数据之上生成可见性掩码。该 DSH 版本的冷启动 seed 会话摘要不包含自定义投影，因此插件会分批只读检查缺失的分支来源，不会恢复运行会话或重写现有历史。
 
 ## 安装
 
 ```sh
-dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.5.1
+dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.6.0
 ```
 
 随后重启正在运行的 DSH Web 服务。进入任意已完成的对话后，编辑入口位于对应消息下方；点击后，该条原消息会直接替换为已回填文本和模型选择器的内联编辑器。重新生成仍位于 AI 回复下方；有多个版本的消息会在创建分支按钮右侧显示内联分支计数器。顶部的 **树** 页签用于浏览共享前缀只出现一次的完整消息树。
@@ -36,7 +38,7 @@ dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.5.1
 安装新版本 tag 后重启服务：
 
 ```sh
-dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.5.1
+dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.6.0
 ```
 
 ## 卸载
@@ -52,6 +54,8 @@ npm install
 npm run build
 npm test
 ```
+
+将 `DSH_NATIVE_ROOT` 指向已安装的 DSH 包根目录（包含其 `node_modules` 的目录），可运行真实 Session、Inbox、Session Controller 和 Cordis 集成测试。测试应设置全新临时 `DSH_HOME`；仅加载包代码并使用合成数据，不启动现有 profile。
 
 宿主入口为 `lib/index.js`，浏览器源码为 `src/client.jsx` 和 `src/tree.js`。`npm run build` 使用锁定版本的 esbuild 生成 `lib/client.js`。
 
