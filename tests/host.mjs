@@ -21,9 +21,9 @@ function firstTurn() {
       } } },
     },
     {
-      type: 'assistant/message', seq: 4, time: 5, surfaceOp: 'append', sourceEventSeqs: [],
+      type: 'assistant/message', seq: 4, time: 5, surfaceOp: 'append',
       data: {
-        turn: 1, step: 1,
+        turn: 1, step: 1, stream: [],
         message: {
           id: 'a1', role: 'assistant',
           source: { kind: 'model', provider: 'local', model: 'model-a', replayState: { stale: 1 } },
@@ -120,10 +120,35 @@ function harness({ cold = false } = {}) {
   return { ctx, calls, events, childCtx }
 }
 
+test('cold branching reads a native SessionHandle and always releases the read handle', async () => {
+  const { ctx, events, calls } = harness({ cold: true })
+  const stored = await ctx.sessionPersistence.load('source')
+  const operations = []
+  ctx.sessionPersistence = {
+    async open(id, access) {
+      operations.push([id, access])
+      return {
+        header: stored.meta, inheritedEventCount: 0,
+        async read() { return { events } },
+        async close() { operations.push('closed') },
+      }
+    },
+  }
+  await createBranch(ctx, { sessionId: 'source', action: 'regenerate', turn: 1 })
+  assert.deepEqual(operations, [['source', 'read'], 'closed'])
+  assert.equal(calls.create.length, 1)
+  ctx.sessionPersistence.open = async () => ({
+    async read() { throw new Error('synthetic read failure') },
+    async close() { operations.push('closed-after-failure') },
+  })
+  await assert.rejects(createBranch(ctx, { sessionId: 'source', action: 'regenerate', turn: 1 }), /synthetic read failure/)
+  assert.equal(operations.at(-1), 'closed-after-failure')
+})
+
 test('host plugin declares the services it actually needs', () => {
   assert.equal(name, 'dsh-conversation-tree')
   assert.deepEqual(inject, [
-    'connection', 'agents', 'sessions', 'sessionPersistence', 'workspaceRegistry', 'sessionController', 'sessionProjections',
+    'connection', 'webServer', 'agents', 'sessions', 'sessionPersistence', 'workspaceRegistry', 'sessionController', 'sessionProjections',
   ])
 })
 
@@ -377,32 +402,25 @@ test('model selection errors remain actionable and restore ordinary default save
   assert.deepEqual(calls.prompts, [])
 })
 
-test('native inbox claims every replayed human message in one ordered batch', {
-  skip: !process.env.DSH_NATIVE_ROOT && 'set DSH_NATIVE_ROOT for native inbox integration',
-}, async () => {
-  const { Inbox } = await import(`${process.env.DSH_NATIVE_ROOT}/node_modules/@deepseek-ai/dsh-agent/lib/index.js`)
-  const { Session } = await import(`${process.env.DSH_NATIVE_ROOT}/node_modules/@deepseek-ai/dsh-session/lib/index.js`)
+test('regeneration stages earlier human messages before waking the final followup', async () => {
   const { ctx, events } = harness()
   events.splice(-1, 0, { type: 'user/message', data: {
     id: 'steer', role: 'user', source: { kind: 'user' },
     content: [{ type: 'text', text: 'Use blue; under 30 words.' }],
   } })
-  const session = new Session('synthetic-inbox-claim')
-  const inbox = new Inbox(session, { inserted() {}, discarded() {}, claimed() {} })
-  let claimed
+  const delivered = []
   const create = ctx.agents.create
   ctx.agents.create = async options => {
     const handle = await create(options)
-    handle.agent.send = (message, target) => inbox.append(target, message)
-    handle.agent.followup = message => {
-      inbox.append('next-turn', message)
-      claimed = inbox.claim('next-turn', 1)
-    }
+    handle.agent.send = (message, target, wake) => delivered.push({ text: message.content[0].text, target, wake })
+    handle.agent.followup = message => delivered.push({ text: message.content[0].text, followup: true })
     return handle
   }
   await createBranch(ctx, { sessionId: 'source', action: 'regenerate', turn: 1 })
-  assert.deepEqual(claimed.map(message => message.content[0].text), ['Original question', 'Use blue; under 30 words.'])
-  assert.equal(inbox.hasPending, false)
+  assert.deepEqual(delivered, [
+    { text: 'Original question', target: 'next-step', wake: false },
+    { text: 'Use blue; under 30 words.', followup: true },
+  ])
 })
 
 

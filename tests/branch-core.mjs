@@ -77,6 +77,15 @@ function conversation() {
   ]
 }
 
+test('editing a V3 reply clears the embedded model stream from the child', () => {
+  const events = conversation()
+  const stream = [{ type: 'chunk', time: 10, chunk: { type: 'text-delta', text: 'Second answer' } }]
+  events[12].data.stream = stream
+  const plan = planBranch(events, { action: 'edit-assistant', turn: 2, text: 'Edited answer' })
+  assert.deepEqual(plan.seed[12].data.stream, [])
+  assert.deepEqual(events[12].data.stream, stream)
+})
+
 test('regenerate forks before the selected turn and replays the exact user content', () => {
   const events = conversation()
   const plan = planBranch(events, { action: 'regenerate', turn: 2 })

@@ -39,30 +39,32 @@ through inline switching and the tree. Child sessions record
 provider, model, and default reasoning effort selected in the inline editor.
 Regenerate uses the current session selection. Neither path reuses the
 historical target turn's model settings or changes the source session.
-Branch creation does not change the host default model. On DSH 0.1.2-rc.1,
+Branch creation does not change the host default model. On DSH 0.1.5-rc.1,
 the plugin temporarily wraps `agentDefaultModel.saveSelection` and uses
 Node async-local scope to suppress only the branch selection's default save.
 The native session selection, picker, reasoning effort, and subsequent ordinary
 model switches keep their normal behavior; concurrent ordinary saves still run.
 The wrapper is removed after the operation, including failures, without replacing
 a later wrapper installed by another plugin. Hosts without this service interface
-report a model-selection error. This integration is verified against DSH 0.1.2-rc.1.
+report a model-selection error. This integration is verified against DSH 0.1.5-rc.1.
 
 Branches created by v0.4.3 or earlier have no provenance marker. After updating,
 those existing branches are shown as separate sidebar sessions; new plugin
-branches collapse normally. No migration or session-log rewrite is performed.
+branches collapse normally. Earlier unmarked branches are not assigned new ownership.
 
 ## Requirements
 
-- DSH `0.1.2-rc.1`
+- DSH `0.1.5-rc.1`
 - A Web profile (`web` in the examples below)
 
-Version `0.6.0` migrates to DSH's Session Controller, durable model-selection projection, and `uiConversation.events` browser interface. Live history is read through event snapshots; child sessions record the inherited event count separately from their header, preserving branch navigation after a restart. This version requires DSH `0.1.2-rc.1`; keep plugin `0.5.1` on older DSH installations. The browser reads chat content through `useChat` and projects a separate visibility mask over the read-only workspace source. Cold seeded-session summaries omit custom projections in this DSH version, so the plugin resolves missing branch ownership with bounded read-only inspection. It does not resume sessions or rewrite existing history.
+Version `0.7.0` supports the DSH `0.1.5-rc.1` V3 session format and native persistence handles. Keep plugin `0.6.0` with DSH `0.1.2-rc.1`. New branches preserve the exact inherited prefix, store their own provenance after that boundary, and resume through the native agent API. Pending input inherited at the cut is cleared before the requested human messages are replayed, preventing duplicate turns. Editing a reply clears its old embedded model stream.
+
+Cold navigation opens and closes read handles without activating sessions. Historical V0–V2 logs containing this plugin's exact version-1 provenance marker use a narrow JSONL generation adapter: DSH migrates core events and sequence coordinates, the plugin retains its marker, and the result is validated again as V3. Reads prepare the conversion in memory; a native write publishes a separate V3 generation while retaining the old files unchanged. Unknown or malformed external events remain rejected. This adapter uses the DSH 0.1.5 JSONL generation hook and must be rechecked for future storage versions. The custom RPC route retains the host's authentication and trusted-host checks.
 
 ## Install
 
 ```sh
-dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.6.0
+dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.7.0
 ```
 
 Restart the running DSH Web service. In a completed conversation, edit actions
@@ -77,7 +79,7 @@ available for browsing the complete message tree.
 Install the new tag, then restart the service:
 
 ```sh
-dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.6.0
+dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v0.7.0
 ```
 
 ## Uninstall
@@ -94,7 +96,7 @@ npm run build
 npm test
 ```
 
-Set `DSH_NATIVE_ROOT` to the installed DSH package root containing its `node_modules` to include native Session, Inbox, Session Controller, and Cordis integration tests. Use a fresh temporary `DSH_HOME`; these tests load package code with synthetic data and do not boot an existing profile.
+Set `DSH_NATIVE_ROOT` to the installed DSH package root containing its `node_modules` to include native Session, JSONL migration, Session Controller, and Cordis integration tests. Use a fresh temporary `DSH_HOME`; these tests load package code with synthetic data and do not boot an existing profile.
 
 The host entry point is `lib/index.js`; browser sources live in
 `src/client.jsx` and `src/tree.js`. `npm run build` uses the pinned esbuild

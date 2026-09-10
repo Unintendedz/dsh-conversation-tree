@@ -1,27 +1,35 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createBranch, branchNavigation } from '../lib/index.js'
 
-const native = { skip: !process.env.DSH_NATIVE_ROOT && 'set DSH_NATIVE_ROOT for DSH 0.1.2 integration' }
+const native = { skip: !process.env.DSH_NATIVE_ROOT && 'set DSH_NATIVE_ROOT for native DSH integration' }
 
 async function harness() {
   const root = process.env.DSH_NATIVE_ROOT
   const { Context } = await import(pathToFileURL(`${root}/node_modules/@deepseek-ai/cordis/lib/index.js`))
   const { SessionStore } = await import(pathToFileURL(`${root}/node_modules/@deepseek-ai/dsh-session/lib/index.js`))
+  const { default: Persistence } = await import(pathToFileURL(`${root}/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js`))
+  const storageRoot = await mkdtemp(join(tmpdir(), 'dsh-tree-native-'))
   const owner = new Context()
   new SessionStore(owner)
+  new Persistence(owner, { root: storageRoot, compression: 'none' })
   const source = owner.sessions.create('source')
   source.append('turn/start', { turn: 1 })
   source.append('step/start', { turn: 1, step: 1 })
   source.append('user/message', { id: 'question', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Synthetic question' }] }, { surfaceOp: 'append' })
-  source.append('request/header', { header: { config: { provider: 'synthetic', model: 'old' } } })
-  source.append('assistant/message', { turn: 1, step: 1, message: {
+  source.append('request/header', { reason: 'initial', header: { config: { provider: 'synthetic', model: 'old' } } })
+  source.append('assistant/message', { turn: 1, step: 1, stream: [], message: {
     id: 'answer', role: 'assistant', source: { kind: 'model', provider: 'synthetic', model: 'old' },
     content: [{ type: 'text', text: 'Synthetic original answer' }],
-  } }, { surfaceOp: 'append', sourceEventSeqs: [] })
+  } }, { surfaceOp: 'append' })
   source.append('step/end', { turn: 1, step: 1 })
   source.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  const sourceHandle = await owner.sessionPersistence.create(source.header)
+  await sourceHandle.append(source.snapshotEvents()); await sourceHandle.close()
   const sessions = new Map([[source.id, source]])
   const defaults = []
   const selected = []
@@ -31,6 +39,14 @@ async function harness() {
     sessions: owner.sessions,
     agents: {
       get: () => undefined,
+      async resume(options) {
+        const stored = await owner.sessionPersistence.open(options.resumeSessionId, 'read')
+        let session
+        try { session = owner.sessions.create(options.resumeSessionId, { seed: (await stored.read()).events, meta: stored.header, inheritedEventCount: stored.inheritedEventCount, eventState: 'detached' }) } finally { await stored.close() }
+        sessions.set(session.id, session)
+        await options.setup({})
+        return { agent: { session, followup(message) { deliveries.push(message) } } }
+      },
       async create(options) {
         const session = owner.sessions.create(options.sessionId, options)
         sessions.set(session.id, session)
@@ -38,13 +54,7 @@ async function harness() {
         return { agent: { session, followup(message) { deliveries.push(message) } } }
       },
     },
-    sessionPersistence: {
-      async inspect(id) {
-        const session = sessions.get(id)
-        return { meta: session.header, events: session.snapshotEvents(), inheritedEventCount: session.inheritedEventCount }
-      },
-      async load(id) { return this.inspect(id) },
-    },
+    sessionPersistence: owner.sessionPersistence,
     sessionController: {
       async selectModel(request) {
         const { sessionId, ...selection } = request
@@ -57,11 +67,11 @@ async function harness() {
     workspaceRegistry: { list: () => [{ id: 'synthetic-workspace', sessionIds: [...sessions.keys()], async attachSession() {} }] },
     get: key => key === 'agentDefaultModel' ? defaultModel : undefined,
   }
-  return { owner, ctx, source, sessions, defaults, selected, deliveries }
+  return { owner, ctx, source, sessions, defaults, selected, deliveries, storageRoot }
 }
 
 test('reply edits keep native fork lineage and remain navigable after a cold read', native, async () => {
-  const { owner, ctx, source, sessions, defaults, selected, deliveries } = await harness()
+  const { owner, ctx, source, sessions, defaults, selected, deliveries, storageRoot } = await harness()
   try {
     const before = source.snapshotEvents()
     const result = await createBranch(ctx, {
@@ -82,11 +92,11 @@ test('reply edits keep native fork lineage and remain navigable after a cold rea
     ctx.sessions = { get: () => undefined }
     const cold = await branchNavigation(ctx, { sessionId: child.id })
     assert.deepEqual(cold.assistant[1], { ids: ['source', 'session-edited'], index: 1 })
-  } finally { await owner.fiber.dispose() }
+  } finally { await owner.fiber.dispose(); await rm(storageRoot, { recursive: true, force: true }) }
 })
 
 test('regenerating the first turn records an empty inherited prefix before plugin setup events', native, async () => {
-  const { owner, ctx, source, sessions, defaults, deliveries } = await harness()
+  const { owner, ctx, source, sessions, defaults, deliveries, storageRoot } = await harness()
   try {
     const before = source.snapshotEvents()
     const result = await createBranch(ctx, {
@@ -101,5 +111,5 @@ test('regenerating the first turn records an empty inherited prefix before plugi
     assert.equal(deliveries.length, 1)
     assert.equal(deliveries[0].content[0].text, 'Synthetic question')
     assert.deepEqual(defaults, [])
-  } finally { await owner.fiber.dispose() }
+  } finally { await owner.fiber.dispose(); await rm(storageRoot, { recursive: true, force: true }) }
 })

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createBranch } from '../lib/index.js'
 import { withSessionModelSelection } from '../lib/session-model-selection.js'
 
@@ -42,7 +45,7 @@ test('failed operations restore the method without replacing a later wrapper', a
 // Native Session commands, durable projection, and request selection stay real.
 // The provider catalog and Agent driver are synthetic; no profile is loaded.
 test('native Session commands preserve branch selection and concurrent ordinary defaults', {
-  skip: !process.env.DSH_NATIVE_ROOT && 'set DSH_NATIVE_ROOT for DSH 0.1.2 integration',
+  skip: !process.env.DSH_NATIVE_ROOT && 'set DSH_NATIVE_ROOT for native DSH integration',
 }, async () => {
   const root = process.env.DSH_NATIVE_ROOT
   const nativeImport = path => import(pathToFileURL(`${root}/node_modules/@deepseek-ai/${path}`))
@@ -52,8 +55,11 @@ test('native Session commands preserve branch selection and concurrent ordinary 
   const { installModelSelectionProjection } = await nativeImport('dsh-api-session-controller/lib/types/model-selection-projection.js')
   const { ApiSessionAgentController } = await nativeImport('dsh-api-session-controller/lib/types/agent.js')
   const { SessionCommandController } = await nativeImport('dsh-api-session-controller/lib/types/commands.js')
+  const { default: Persistence } = await nativeImport('dsh-session-persistence-jsonl/lib/index.js')
+  const storageRoot = await mkdtemp(join(tmpdir(), 'dsh-tree-selection-'))
   const owner = new Context()
   new SessionStore(owner)
+  new Persistence(owner, { root: storageRoot, compression: 'none' })
   new SessionProjectionRegistry(owner)
   installModelSelectionProjection(owner)
   const saves = []
@@ -73,6 +79,7 @@ test('native Session commands preserve branch selection and concurrent ordinary 
   const ctx = {
     agents: { get: id => agents.get(id), isOwnedBy: () => false },
     sessions: owner.sessions,
+    sessionPersistence: owner.sessionPersistence,
     sessionProjections: owner.sessionProjections,
     llm,
     agentDefaultModel: service,
@@ -129,13 +136,20 @@ test('native Session commands preserve branch selection and concurrent ordinary 
     child.session.append('turn/start', { turn: 1 })
     child.session.append('step/start', { turn: 1, step: 1 })
     child.session.append('user/message', { id: 'question', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Synthetic question' }] }, { surfaceOp: 'append' })
-    child.session.append('request/header', { header: { config: old } })
-    child.session.append('assistant/message', { turn: 1, step: 1, message: { id: 'answer', role: 'assistant', source: { kind: 'model', ...old }, content: [{ type: 'text', text: 'Synthetic answer' }] } }, { surfaceOp: 'append', sourceEventSeqs: [] })
+    child.session.append('request/header', { reason: 'initial', header: { config: old } })
+    child.session.append('assistant/message', { turn: 1, step: 1, stream: [], message: { id: 'answer', role: 'assistant', source: { kind: 'model', ...old }, content: [{ type: 'text', text: 'Synthetic answer' }] } }, { surfaceOp: 'append' })
     child.session.append('step/end', { turn: 1, step: 1 })
     child.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
     ctx.workspaceRegistry = { list: () => [] }
     ctx.agents.create = async options => {
       const created = agent(options.sessionId, options)
+      await options.setup(created.ctx)
+      return { agent: created }
+    }
+    ctx.agents.resume = async options => {
+      const stored = await owner.sessionPersistence.open(options.resumeSessionId, 'read')
+      let created
+      try { created = agent(options.resumeSessionId, { seed: (await stored.read()).events, meta: stored.header, inheritedEventCount: stored.inheritedEventCount, eventState: 'detached' }) } finally { await stored.close() }
       await options.setup(created.ctx)
       return { agent: created }
     }
@@ -151,6 +165,7 @@ test('native Session commands preserve branch selection and concurrent ordinary 
   } finally {
     gate.resolve()
     await owner.fiber.dispose()
+    await rm(storageRoot, { recursive: true, force: true })
   }
 })
 
