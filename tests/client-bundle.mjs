@@ -56,7 +56,7 @@ function jsxNodes(value, found = []) {
   return found
 }
 
-function createHookHarness() {
+function createHookHarness({ mountRef } = {}) {
   const slots = []
   let cursor = 0
   let pending = []
@@ -97,6 +97,9 @@ function createHookHarness() {
       cursor = 0
       pending = []
       const result = Component(props)
+      for (const node of jsxNodes(result)) {
+        if (node.props?.['data-ct-pending-root'] && node.props.ref) node.props.ref.current = mountRef
+      }
       const effects = pending
       pending = []
       for (const effect of effects) effect()
@@ -136,6 +139,8 @@ test('client apply puts prompt editing on the user turn and reply actions in the
   const definitions = []
   const localeCalls = []
   const sessionStore = {}
+  const pendingSnapshot = { queue: [], subagent: null }
+  const sessionScope = { sessionId: 'source' }
   const ctx = {
     effect(start) { return start() },
     locale: {
@@ -157,6 +162,8 @@ test('client apply puts prompt editing on the user turn and reply actions in the
     },
     sessions: {
       list: { getSnapshot: () => ({ ids: [], byId: {} }), subscribe: () => () => {} },
+      scope: id => id === 'source' ? sessionScope : undefined,
+      sessionOf: scope => scope === sessionScope ? { getSnapshot: () => pendingSnapshot } : undefined,
       async refresh() {},
       open() {},
     },
@@ -190,6 +197,117 @@ test('client apply puts prompt editing on the user turn and reply actions in the
   assert.equal(registrations[2].options.id, 'branch-actions')
   assert.equal(registrations[2].options.order, 20)
   assert.equal(registrations[3].options.key, 'dsh-conversation-tree-interrupted-actions')
+  const injected = registrations[4].options.inject('source', {})
+  assert.equal(injected.getPendingSnapshot(), pendingSnapshot, 'native scoped session face supplies the authoritative queue')
+  assert.equal(registrations[4].options.inject('removed', {}).getPendingSnapshot(), undefined)
+})
+
+function pendingRows(count) {
+  const rows = Array.from({ length: count }, () => {
+    const attributes = new Map()
+    const nativeButton = { className: 'native-copy-button' }
+    const actions = { querySelector: () => nativeButton }
+    const stack = { lastElementChild: { className: 'native-bubble', hasAttribute: () => false } }
+    return { firstElementChild: stack, lastElementChild: actions,
+      setAttribute: (key, value) => attributes.set(key, value),
+      removeAttribute: key => attributes.delete(key), getAttribute: key => attributes.get(key),
+    }
+  })
+  const scope = { querySelectorAll: () => rows }
+  return { rows, scope, mountRef: { closest: () => scope } }
+}
+
+test('waiting input actions use the native bubble toolbar and edit the exact item while running', async () => {
+  const dom = pendingRows(2)
+  const hooks = createHookHarness(dom)
+  const { exports } = await loadBundle(hooks.react)
+  assert.ok(exports.PendingInputControls, 'the bundle must provide controls for waiting steering messages')
+  const queue = [
+    { id: 'one', placement: 'steering', content: [{ type: 'text', text: 'Same text' }], text: 'Same text' },
+    { id: 'two', placement: 'steering', content: [{ type: 'text', text: 'Same text' }], text: 'Same text' },
+    { id: 'native-queued', placement: 'queued', content: [{ type: 'text', text: 'Native' }], text: 'Native' },
+    { id: 'hidden', placement: 'context', content: [{ type: 'text', text: 'Hidden' }], text: 'Hidden' },
+  ]
+  let snapshot = { running: true, subagent: null, queue }
+  const calls = []
+  let finish
+  const props = {
+    sessionId: 'source', useSession: select => select(snapshot), getPendingSnapshot: () => snapshot, t: key => key,
+    updatePendingInput: payload => { calls.push(payload); return new Promise(resolve => { finish = resolve }) },
+  }
+  const render = () => jsxNodes(hooks.render(exports.PendingInputControls, props))
+  render()
+  let nodes = render()
+  assert.equal(nodes.some(node => node.type === 'section'), false, 'do not add a second queue panel')
+  assert.ok(nodes.some(node => node.target === dom.rows[1].lastElementChild), 'actions mount beside native Copy')
+  const edits = nodes.filter(node => node.type === 'button' && node.props['aria-label'] === 'pending.edit')
+  assert.equal(edits.length, 2)
+  assert.ok(edits[1].props.className.includes('native-copy-button'))
+  edits[1].props.onClick()
+  nodes = render()
+  assert.ok(nodes.some(node => node.target === dom.rows[1].firstElementChild), 'editor mounts inside the original bubble stack')
+  assert.ok(nodes.filter(node => node.props?.['data-ct-pending-action']).every(node => node.props.disabled), 'another message action must not discard the open draft')
+  assert.equal(nodes.find(node => node.type === 'textarea').props.value, 'Same text')
+  nodes.find(node => node.type === 'textarea').props.onChange({ target: { value: 'Changed\n中文' } })
+  nodes = render()
+  nodes.find(node => node.type === 'form').props.onSubmit({ preventDefault() {} })
+  nodes.find(node => node.type === 'form').props.onSubmit({ preventDefault() {} })
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [{ sessionId: 'source', itemId: 'two', action: 'edit', text: 'Changed\n中文', expectedText: 'Same text' }])
+  assert.equal(render().find(node => node.type === 'textarea').props.disabled, true)
+  finish({ ok: false, error: { code: 'queue-item-not-found', message: 'claimed' } })
+  await new Promise(resolve => setImmediate(resolve))
+  snapshot = { ...snapshot, queue: [queue[0]] }
+  dom.rows.pop()
+  render()
+  nodes = render()
+  assert.equal(nodes.find(node => node.type === 'textarea').props.value, 'Changed\n中文')
+  assert.equal(nodes.find(node => node.type === 'button' && node.props.type === 'submit').props.disabled, true)
+  assert.ok(nodes.some(node => node.props?.role === 'alert'))
+})
+
+test('waiting attachment controls can withdraw one item and cancel editing without a mutation', async () => {
+  const dom = pendingRows(1)
+  const hooks = createHookHarness(dom)
+  const { exports } = await loadBundle(hooks.react)
+  assert.ok(exports.PendingInputControls, 'waiting messages must expose withdrawal and inline edit cancellation')
+  const item = { id: 'file', placement: 'steering', text: null, content: [
+    { type: 'text', text: 'With attachment' }, { type: 'file', attachment: { name: 'synthetic.txt' } },
+  ] }
+  let snapshot = { running: true, subagent: null, queue: [item] }
+  const calls = []
+  const props = {
+    sessionId: 'source', useSession: select => select(snapshot), getPendingSnapshot: () => snapshot, t: key => key,
+    updatePendingInput: async payload => { calls.push(payload); return { ok: true, value: { accepted: true } } },
+  }
+  const render = () => jsxNodes(hooks.render(exports.PendingInputControls, props))
+  render()
+  render().find(node => node.type === 'button' && node.props['aria-label'] === 'pending.edit').props.onClick()
+  let nodes = render()
+  assert.equal(nodes.find(node => node.type === 'textarea').props.value, 'With attachment')
+  nodes.find(node => node.type === 'form').props.onKeyDown({ key: 'Escape', preventDefault() {} })
+  assert.equal(render().some(node => node.type === 'textarea'), false)
+  assert.deepEqual(calls, [])
+  render().find(node => node.type === 'button' && node.props['aria-label'] === 'pending.remove').props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [{ sessionId: 'source', itemId: 'file', action: 'remove' }])
+  snapshot = { ...snapshot, subagent: { address: { mode: 'continuable' } } }
+  assert.equal(render().some(node => node.type === 'button'), false, 'the plugin must not mutate delegated sessions')
+})
+
+test('pending bubble binding excludes local echoes and refuses stale or rebound DOM rows', async () => {
+  const { exports } = await loadBundle()
+  assert.ok(exports.findPendingInputSeats, 'waiting controls need a scoped native bubble adapter')
+  const { rows, scope } = pendingRows(2)
+  let selector
+  scope.querySelectorAll = value => { selector = value; return rows }
+  const items = [{ id: 'one' }, { id: 'two' }]
+  const bindings = new WeakMap()
+  const seats = exports.findPendingInputSeats(scope, items, bindings)
+  assert.ok(selector.includes(':not([data-submission-echo])'))
+  assert.equal(seats[0].row, rows[0])
+  assert.equal(seats[1].id, 'two')
+  assert.equal(exports.findPendingInputSeats(scope, [items[0]], bindings).length, 0)
+  assert.equal(exports.findPendingInputSeats(scope, [items[1], items[0]], bindings).length, 0, 'never remap a reused row to another message')
 })
 
 test('client projection folds plugin branches without hiding native forks', async () => {

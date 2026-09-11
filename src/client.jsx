@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
+import { PendingInputControls, pendingEn, pendingZh, pendingStyles } from './pending-input.jsx'
+export { PendingInputControls, findPendingInputSeats } from './pending-input.jsx'
 import {
   assistantMessageNodeKey,
   assistantMessageTurn,
@@ -22,6 +24,7 @@ export {
 const NS = 'dsh-conversation-tree'
 
 const zh = {
+  ...pendingZh,
   'view.tree': '树',
   'tree.title': '对话分支树',
   'tree.description': '共享历史只显示一次；编辑或重新生成会在对应的提问或回答处分叉。',
@@ -60,6 +63,7 @@ const zh = {
 }
 
 const en = {
+  ...pendingEn,
   'view.tree': 'Tree',
   'tree.title': 'Conversation branches',
   'tree.description': 'Shared history appears once; edits and regenerations fork at the exact prompt or reply they replace.',
@@ -113,6 +117,7 @@ const css = `
 [data-ct-editing=true]>:not(.ct-inlineEditor){display:none!important}.ct-inlineEditor{box-sizing:border-box;width:100%;min-width:0;padding:12px;border:1px solid var(--dsw-alias-border-l2-darkmode-thin,var(--dsw-alias-border-l2));border-radius:14px;color:var(--dsw-alias-label-primary);background:var(--dsw-specific-input-major,var(--dsw-alias-bg-base));box-shadow:var(--dsw-shadow-lv1)}.ct-inlineEditor[data-role=user]{width:min(640px,90%);margin-left:auto;border-radius:22px;background:var(--dsw-specific-bubble)}.ct-editorHeader{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px;margin-bottom:8px}.ct-editorTitle{color:var(--dsw-alias-label-secondary);font-size:12px;font-weight:650;line-height:18px}.ct-editorHelp{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:18px}.ct-editorText{display:block;width:100%;min-height:120px;max-height:min(50vh,420px);resize:vertical;padding:10px 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);font:inherit;font-size:15px;line-height:23px}.ct-editorFooter{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:10px;margin-top:10px}.ct-editorModel{display:grid;min-width:min(260px,100%);gap:4px;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}.ct-editorSelect{width:100%;min-height:36px;padding:6px 30px 6px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);font:inherit;font-size:13px}.ct-editorActions{display:flex;gap:8px;margin-left:auto}.ct-editorButton{min-height:36px;padding:7px 13px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;color:var(--dsw-alias-label-primary);background:transparent;font:inherit;font-size:13px;cursor:pointer}.ct-editorButton:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}.ct-editorButton[data-primary=true]{border-color:var(--dsw-alias-state-business-primary);color:#fff;background:var(--dsw-alias-state-business-primary)}.ct-editorButton[data-primary=true]:hover:not(:disabled){filter:brightness(1.08)}.ct-editorButton:disabled,.ct-editorSelect:disabled{opacity:.5;cursor:not-allowed}
 @media(max-width:600px){.ct-page{padding:18px 12px 36px}.ct-title{font-size:20px;line-height:28px}.ct-messageTree[data-fork=true],.ct-messageChildren[data-fork=true]{padding-left:16px}.ct-messageChildren[data-fork=true]{margin-left:8px}.ct-messageTree[data-fork=true]>.ct-messageItem:before,.ct-messageChildren[data-fork=true]>.ct-messageItem:before{left:-8px;width:8px}.ct-message{padding:10px}.ct-inlineButton,.ct-branchButton{width:40px;height:40px}.ct-branchNav{height:40px}.ct-inlineEditor[data-role=user]{width:100%}.ct-editorText{min-height:144px}.ct-editorModel{width:100%}.ct-editorActions{width:100%}.ct-editorButton{min-height:44px;flex:1}}
 @media(prefers-reduced-motion:reduce){.ct-message,.ct-inlineButton,.ct-branchButton{transition:none}}
+${pendingStyles}
 `
 
 function installStyles() {
@@ -616,9 +621,9 @@ export function AssistantBranchActions({ messageId, sessionId, useSession, useCh
   )
 }
 
-function ChatNavigationGuard({ enterChat }) {
+function ChatNavigationGuard({ enterChat, ...props }) {
   useEffect(() => { enterChat() }, [enterChat])
-  return null
+  return <PendingInputControls {...props} />
 }
 
 function sameIds(left, right) {
@@ -796,8 +801,14 @@ export function apply(ctx) {
     return ctx.slots.register({
       name: 'conversation.session.header.actions',
       id: 'branch-chat-navigation',
+      locale: NS,
       store,
       inject: (sessionId, actions) => ({
+        getPendingSnapshot: () => {
+          const scope = ctx.sessions.scope(sessionId)
+          return scope === undefined ? undefined : ctx.sessions.sessionOf(scope)?.getSnapshot()
+        },
+        updatePendingInput: payload => ctx.connection.rpc.call('/dsh-conversation-tree', 'pending-input', payload),
         enterChat: () => {
           if (pendingChatSession !== sessionId) return
           pendingChatSession = null
