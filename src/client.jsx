@@ -1,820 +1,2225 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import { PendingInputControls, pendingEn, pendingZh, pendingStyles } from './pending-input.jsx'
-export { PendingInputControls, findPendingInputSeats } from './pending-input.jsx'
+import { ConversationTreeCanvas } from './canvas.jsx'
 import {
-  assistantMessageNodeKey,
-  assistantMessageTurn,
-  conversationTreeStats,
-  findMessageEditSeat,
-  findUserActionSeat,
-  interruptedTurnActionsDefinition,
-  logicalConversationArchiveIds,
-  turnAssistantText,
-  turnUserNodeKey,
-  turnUserText,
+	activeMainSessionId,
+	assistantMessageNodeKey,
+	assistantMessageTurn,
+	branchProjectionKey,
+	buildCanvasLayout,
+	conversationTreeStats,
+	familyHintIds,
+	findMessageEditSeat,
+	findUserActionSeat,
+	formatShortModel,
+	interruptedTurnActionsDefinition,
+	logicalConversationArchiveIds,
+	projectSidebarFamilies,
+	turnAssistantText,
+	turnUserNodeKey,
+	turnUserText,
 } from './tree.js'
 
 export {
-  conversationTreeStats,
-  interruptedTurnActionsDefinition,
-  logicalConversationArchiveIds,
+	buildCanvasLayout,
+	conversationTreeStats,
+	interruptedTurnActionsDefinition,
+	logicalConversationArchiveIds,
+	projectSidebarFamilies,
 } from './tree.js'
 
 const NS = 'dsh-conversation-tree'
 
 const zh = {
-  ...pendingZh,
-  'view.tree': '树',
-  'tree.title': '对话分支树',
-  'tree.description': '共享历史只显示一次；编辑或重新生成会在对应的提问或回答处分叉。',
-  'tree.emptyTitle': '暂无可显示的消息树',
-  'tree.emptyBody': '这条会话还没有普通对话消息，或属于子代理会话。',
-  'tree.loading': '正在读取对话树…',
-  'tree.error': '无法读取对话树：{message}',
-  'tree.sessions': '{count} 个会话版本',
-  'tree.messages': '{count} 条消息',
-  'tree.forks': '{count} 个分叉点',
-  'tree.open': '打开{role}所在的会话：{text}',
-  'tree.turn': '第 {count} 轮',
-  'tree.versions': '{count} 个后续版本',
-  'message.user': '提问',
-  'message.assistant': '回答',
-  'message.nonText': '非文本消息',
-  'status.current': '当前路径',
-  'status.currentBranch': '当前会话',
-  'action.regenerate': '重新生成',
-  'action.editUser': '编辑提问',
-  'action.editAssistant': '编辑回答',
-  'action.working': '正在创建分支…',
-  'branch.label': '切换此消息的分支',
-  'branch.previous': '上一个分支',
-  'branch.next': '下一个分支',
-  'branch.error': '无法切换分支：{message}',
-  'editor.help': '原分支保持不变；保存后会打开新的子分支。',
-  'editor.model': '模型',
-  'editor.modelLoading': '正在读取可用模型…',
-  'editor.modelUnavailable': '没有可用模型',
-  'editor.modelError': '无法读取模型：{message}',
-  'editor.cancel': '取消',
-  'editor.save': '保存为新分支',
-  'error.blank': '内容不能为空。',
-  'error.branch': '无法创建分支：{message}',
+	'view.tree': '树',
+	'tree.emptyTitle': '暂无对话轮次',
+	'tree.emptyBody': '发送第一条消息后即可在此查看对话树与分支。',
+	'tree.loading': '正在读取对话树…',
+	'tree.error': '无法读取对话树：{message}',
+	'tree.sessions': '{count} 个分支版本',
+	'tree.forks': '{count} 处分叉',
+	'tree.turn': '第 {count} 轮',
+	'message.nonText': '附件消息',
+	'action.regenerate': '重新生成',
+	'action.regenerateWithModel': '换模型重新生成',
+	'action.editUser': '编辑提问',
+	'action.editAssistant': '编辑回答',
+	'action.working': '正在创建分支…',
+	'branch.label': '切换此消息的分支',
+	'branch.previous': '上一个分支',
+	'branch.next': '下一个分支',
+	'branch.error': '无法切换分支：{message}',
+	'badge.editUser': '改提问',
+	'badge.editAssistant': '改回复',
+	'badge.regenerate': '重跑',
+	'badge.edited': '已编辑',
+	'badge.current': '当前',
+	'badge.detached': '独立侧栏',
+	'editor.help': '保存为新分支，原对话保持不变',
+	'editor.model': '模型',
+	'editor.effort': '推理强度',
+	'editor.effortDefault': '默认',
+	'editor.modelLoading': '正在读取可用模型…',
+	'editor.modelUnavailable': '没有可用模型',
+	'editor.modelError': '无法读取模型：{message}',
+	'editor.cancel': '取消',
+	'editor.save': '保存为新分支',
+	'error.blank': '内容不能为空。',
+	'error.branch': '无法创建分支：{message}',
+	'modelMenu.title': '选择模型重跑此轮',
+	'canvas.toolbar': '对话树画布工具栏',
+	'canvas.turnRange': '第 {start}–{end} 轮',
+	'canvas.collapsedCount': '{count} 轮未分叉 · 点击展开',
+	'canvas.expandTurns': '展开第 {start} 至 {end} 轮',
+	'canvas.collapseRuns': '折叠长段',
+	'canvas.expandAll': '展开全部',
+	'canvas.locateCurrent': '定位当前分支',
+	'canvas.fitView': '适应画布',
+	'canvas.zoomIn': '放大画布',
+	'canvas.zoomOut': '缩小画布',
+	'canvas.samePrompt': '同原提问',
+	'canvas.generating': '正在生成…',
+	'canvas.openTurn': '打开第 {turn} 轮：{text}',
+	'canvas.branchMenu': '分支操作',
+	'canvas.nameBranch': '命名此分支',
+	'canvas.editBranchName': '修改分支名称',
+	'canvas.branchNameLabel': '分支名称',
+	'canvas.saveName': '保存',
+	'canvas.clearName': '清除',
+	'canvas.promoteBranch': '提升为独立会话（常驻侧栏）',
+	'canvas.reattachBranch': '收回对话树（合并侧栏）',
 }
 
 const en = {
-  ...pendingEn,
-  'view.tree': 'Tree',
-  'tree.title': 'Conversation branches',
-  'tree.description': 'Shared history appears once; edits and regenerations fork at the exact prompt or reply they replace.',
-  'tree.emptyTitle': 'No message tree to display',
-  'tree.emptyBody': 'This session has no ordinary conversation messages yet, or it belongs to a subagent.',
-  'tree.loading': 'Loading conversation tree…',
-  'tree.error': 'Could not load the conversation tree: {message}',
-  'tree.sessions': '{count} conversation versions',
-  'tree.messages': '{count} messages',
-  'tree.forks': '{count} fork points',
-  'tree.open': 'Open the session containing this {role}: {text}',
-  'tree.turn': 'Turn {count}',
-  'tree.versions': '{count} next versions',
-  'message.user': 'Prompt',
-  'message.assistant': 'Reply',
-  'message.nonText': 'Non-text message',
-  'status.current': 'Current path',
-  'status.currentBranch': 'Current conversation',
-  'action.regenerate': 'Regenerate',
-  'action.editUser': 'Edit prompt',
-  'action.editAssistant': 'Edit reply',
-  'action.working': 'Creating branch…',
-  'branch.label': 'Switch branches for this message',
-  'branch.previous': 'Previous branch',
-  'branch.next': 'Next branch',
-  'branch.error': 'Could not switch branch: {message}',
-  'editor.help': 'The original branch stays unchanged; saving opens a new child branch.',
-  'editor.model': 'Model',
-  'editor.modelLoading': 'Loading available models…',
-  'editor.modelUnavailable': 'No models available',
-  'editor.modelError': 'Could not load models: {message}',
-  'editor.cancel': 'Cancel',
-  'editor.save': 'Save as branch',
-  'error.blank': 'Content cannot be blank.',
-  'error.branch': 'Could not create branch: {message}',
+	'view.tree': 'Tree',
+	'tree.emptyTitle': 'No turns yet',
+	'tree.emptyBody': 'Send a message to view and branch the conversation tree.',
+	'tree.loading': 'Loading conversation tree…',
+	'tree.error': 'Could not load conversation tree: {message}',
+	'tree.sessions': '{count} versions',
+	'tree.forks': '{count} forks',
+	'tree.turn': 'Turn {count}',
+	'message.nonText': 'Attachment message',
+	'action.regenerate': 'Regenerate',
+	'action.regenerateWithModel': 'Regenerate with model…',
+	'action.editUser': 'Edit prompt',
+	'action.editAssistant': 'Edit reply',
+	'action.working': 'Creating branch…',
+	'branch.label': 'Switch branches for this message',
+	'branch.previous': 'Previous branch',
+	'branch.next': 'Next branch',
+	'branch.error': 'Could not switch branch: {message}',
+	'badge.editUser': 'Edited prompt',
+	'badge.editAssistant': 'Edited reply',
+	'badge.regenerate': 'Rerun',
+	'badge.edited': 'Edited',
+	'badge.current': 'Current',
+	'badge.detached': 'Standalone',
+	'editor.help': 'Saves as a new branch; the original stays intact',
+	'editor.model': 'Model',
+	'editor.effort': 'Reasoning',
+	'editor.effortDefault': 'Default',
+	'editor.modelLoading': 'Loading models…',
+	'editor.modelUnavailable': 'No models available',
+	'editor.modelError': 'Could not load models: {message}',
+	'editor.cancel': 'Cancel',
+	'editor.save': 'Save as branch',
+	'error.blank': 'Content cannot be blank.',
+	'error.branch': 'Could not create branch: {message}',
+	'modelMenu.title': 'Rerun this turn with model',
+	'canvas.toolbar': 'Conversation tree toolbar',
+	'canvas.turnRange': 'Turns {start}–{end}',
+	'canvas.collapsedCount': '{count} linear turns · Expand',
+	'canvas.expandTurns': 'Expand turns {start} to {end}',
+	'canvas.collapseRuns': 'Collapse runs',
+	'canvas.expandAll': 'Expand all',
+	'canvas.locateCurrent': 'Center on current branch',
+	'canvas.fitView': 'Fit to view',
+	'canvas.zoomIn': 'Zoom in',
+	'canvas.zoomOut': 'Zoom out',
+	'canvas.samePrompt': 'Same prompt',
+	'canvas.generating': 'Generating…',
+	'canvas.openTurn': 'Open turn {turn}: {text}',
+	'canvas.branchMenu': 'Branch actions',
+	'canvas.nameBranch': 'Name branch',
+	'canvas.editBranchName': 'Rename branch',
+	'canvas.branchNameLabel': 'Branch name',
+	'canvas.saveName': 'Save',
+	'canvas.clearName': 'Clear',
+	'canvas.promoteBranch': 'Promote to standalone sidebar session',
+	'canvas.reattachBranch': 'Fold back into conversation tree',
 }
 
 const css = `
-.ct-page{box-sizing:border-box;min-height:100%;padding:24px clamp(16px,4vw,44px) 48px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);font-family:var(--dsw-font-family,ui-sans-serif,system-ui,sans-serif)}
-.ct-page *{box-sizing:border-box}.ct-hero{max-width:920px;margin:0 auto 22px;padding-bottom:18px;border-bottom:1px solid var(--dsw-alias-border-l2)}
-.ct-eyebrow{display:flex;align-items:center;gap:8px;margin:0 0 7px;color:var(--dsw-alias-state-business-primary);font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase}
-.ct-title{margin:0;color:var(--dsw-alias-label-primary);font-size:24px;line-height:32px;font-weight:650}.ct-description{max-width:680px;margin:7px 0 0;color:var(--dsw-alias-label-secondary);font-size:14px;line-height:22px}
-.ct-stats{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 0;padding:0;list-style:none}.ct-stat{padding:4px 9px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;font-variant-numeric:tabular-nums}
-.ct-treeWrap{max-width:920px;min-width:0;margin:0 auto;overflow:hidden}.ct-messageTree,.ct-messageChildren{min-width:0;margin:0;padding:0;list-style:none}.ct-messageTree[data-fork=true]{position:relative;padding-left:24px}.ct-messageTree[data-fork=true]:before{position:absolute;top:28px;bottom:28px;left:7px;width:1px;background:var(--dsw-alias-border-l2);content:""}.ct-messageTree[data-fork=true]>.ct-messageItem:before{position:absolute;top:28px;left:-16px;width:16px;height:1px;background:var(--dsw-alias-border-l2);content:""}
-.ct-messageItem{position:relative;min-width:0;margin:0 0 8px}.ct-messageChildren{margin-top:8px}.ct-messageChildren[data-fork=false]>.ct-messageItem:before{position:absolute;top:-8px;left:20px;width:1px;height:8px;background:var(--dsw-alias-border-l2);content:""}.ct-messageChildren[data-fork=true]{position:relative;margin-left:18px;padding-left:24px}.ct-messageChildren[data-fork=true]:before{position:absolute;top:-8px;bottom:28px;left:7px;width:1px;background:var(--dsw-alias-border-l2);content:""}.ct-messageChildren[data-fork=true]>.ct-messageItem:before{position:absolute;top:28px;left:-16px;width:16px;height:1px;background:var(--dsw-alias-border-l2);content:""}
-.ct-message{display:grid;width:100%;min-width:0;min-height:56px;grid-template-columns:minmax(0,1fr);gap:6px;padding:11px 13px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;color:inherit;background:transparent;text-align:left;cursor:pointer;content-visibility:auto;contain-intrinsic-size:auto 72px;transition:border-color .16s ease,background .16s ease,box-shadow .16s ease}.ct-message:hover{border-color:var(--dsw-alias-border-l3);background:var(--dsw-alias-interactive-bg-hover)}.ct-message:focus-visible,.ct-inlineButton:focus-visible,.ct-branchButton:focus-visible,.ct-editorButton:focus-visible,.ct-editorText:focus-visible,.ct-editorSelect:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}.ct-message[data-current-path=true]{background:var(--dsw-alias-bg-module-platform);box-shadow:inset 3px 0 0 var(--dsw-alias-state-business-primary)}.ct-message[data-current-terminal=true]{border-color:var(--dsw-alias-state-business-primary)}
-.ct-messageHeader{display:flex;min-width:0;flex-wrap:wrap;align-items:center;gap:5px 8px}.ct-messageRole{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;font-weight:650}.ct-messageRole[data-role=user]{color:var(--dsw-alias-state-business-primary)}.ct-turn{color:var(--dsw-alias-label-caption);font-size:11px;line-height:18px;font-variant-numeric:tabular-nums}.ct-pill{display:inline-flex;align-items:center;min-height:20px;padding:1px 7px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;white-space:nowrap}.ct-pill[data-current=true]{border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-state-business-primary)}.ct-messageText{display:-webkit-box;min-width:0;overflow:hidden;color:var(--dsw-alias-label-primary);font-size:14px;line-height:21px;overflow-wrap:anywhere;white-space:pre-wrap;-webkit-box-orient:vertical;-webkit-line-clamp:3}.ct-message[data-current-path=false] .ct-messageText{color:var(--dsw-alias-label-secondary)}
-.ct-empty{max-width:680px;margin:48px auto;padding:22px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;text-align:center}.ct-empty h2{margin:0 0 6px;font-size:16px}.ct-empty p{margin:0;color:var(--dsw-alias-label-secondary);font-size:13px}
-.ct-actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:3px 0 5px}.ct-action{display:inline-flex;min-height:30px;align-items:center;gap:5px;padding:4px 8px;border:0;border-radius:6px;color:var(--dsw-alias-label-tertiary);background:transparent;font:inherit;font-size:12px;line-height:18px;cursor:pointer;transition:color .15s ease,background .15s ease}.ct-action:hover:not(:disabled){color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.ct-action:disabled{opacity:.48;cursor:not-allowed}.ct-icon{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.ct-working{margin-left:4px;color:var(--dsw-alias-label-tertiary);font-size:11px}.ct-error{flex-basis:100%;margin:2px 0 0;color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:18px}
-.ct-inlineButton,.ct-branchButton{display:inline-flex;width:28px;height:28px;flex:none;align-items:center;justify-content:center;padding:0;border:0;border-radius:6px;color:var(--dsw-alias-label-tertiary);background:transparent;font:inherit;cursor:pointer;transition:color .15s ease,background .15s ease}.ct-inlineButton:hover:not(:disabled),.ct-branchButton:hover:not(:disabled){color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.ct-inlineButton:disabled,.ct-branchButton:disabled{opacity:.38;cursor:not-allowed}.ct-branchNav{order:1;display:inline-flex;height:28px;align-items:center;gap:1px;margin-inline:2px;color:var(--dsw-alias-label-tertiary)}.ct-branchCounter{min-width:34px;text-align:center;font-size:11px;line-height:18px;font-variant-numeric:tabular-nums;white-space:nowrap}.ct-branchButton{width:24px}.ct-chevron{width:13px;height:13px}.ct-inlineStatus{margin-inline:3px;color:var(--dsw-alias-label-tertiary);font-size:11px;white-space:nowrap}.ct-inlineError{max-width:240px;overflow:hidden;margin-inline:3px;color:var(--dsw-alias-state-error-primary);font-size:11px;text-overflow:ellipsis;white-space:nowrap}
-[data-ct-editing=true]>:not(.ct-inlineEditor){display:none!important}.ct-inlineEditor{box-sizing:border-box;width:100%;min-width:0;padding:12px;border:1px solid var(--dsw-alias-border-l2-darkmode-thin,var(--dsw-alias-border-l2));border-radius:14px;color:var(--dsw-alias-label-primary);background:var(--dsw-specific-input-major,var(--dsw-alias-bg-base));box-shadow:var(--dsw-shadow-lv1)}.ct-inlineEditor[data-role=user]{width:min(640px,90%);margin-left:auto;border-radius:22px;background:var(--dsw-specific-bubble)}.ct-editorHeader{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px;margin-bottom:8px}.ct-editorTitle{color:var(--dsw-alias-label-secondary);font-size:12px;font-weight:650;line-height:18px}.ct-editorHelp{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:18px}.ct-editorText{display:block;width:100%;min-height:120px;max-height:min(50vh,420px);resize:vertical;padding:10px 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);font:inherit;font-size:15px;line-height:23px}.ct-editorFooter{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:10px;margin-top:10px}.ct-editorModel{display:grid;min-width:min(260px,100%);gap:4px;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}.ct-editorSelect{width:100%;min-height:36px;padding:6px 30px 6px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);font:inherit;font-size:13px}.ct-editorActions{display:flex;gap:8px;margin-left:auto}.ct-editorButton{min-height:36px;padding:7px 13px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;color:var(--dsw-alias-label-primary);background:transparent;font:inherit;font-size:13px;cursor:pointer}.ct-editorButton:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}.ct-editorButton[data-primary=true]{border-color:var(--dsw-alias-state-business-primary);color:#fff;background:var(--dsw-alias-state-business-primary)}.ct-editorButton[data-primary=true]:hover:not(:disabled){filter:brightness(1.08)}.ct-editorButton:disabled,.ct-editorSelect:disabled{opacity:.5;cursor:not-allowed}
-@media(max-width:600px){.ct-page{padding:18px 12px 36px}.ct-title{font-size:20px;line-height:28px}.ct-messageTree[data-fork=true],.ct-messageChildren[data-fork=true]{padding-left:16px}.ct-messageChildren[data-fork=true]{margin-left:8px}.ct-messageTree[data-fork=true]>.ct-messageItem:before,.ct-messageChildren[data-fork=true]>.ct-messageItem:before{left:-8px;width:8px}.ct-message{padding:10px}.ct-inlineButton,.ct-branchButton{width:40px;height:40px}.ct-branchNav{height:40px}.ct-inlineEditor[data-role=user]{width:100%}.ct-editorText{min-height:144px}.ct-editorModel{width:100%}.ct-editorActions{width:100%}.ct-editorButton{min-height:44px;flex:1}}
-@media(prefers-reduced-motion:reduce){.ct-message,.ct-inlineButton,.ct-branchButton{transition:none}}
-${pendingStyles}
+.ct-page {
+	box-sizing: border-box;
+	min-block-size: 100%;
+	padding-block: 24px 48px;
+	padding-inline: clamp(16px, 4vw, 44px);
+	color: var(--dsw-alias-label-primary);
+	background: var(--dsw-alias-bg-base);
+	font-family: var(--dsw-font-family, ui-sans-serif, system-ui, sans-serif);
+}
+.ct-page *, .ct-canvasViewport * { box-sizing: border-box; }
+.ct-empty {
+	max-inline-size: 520px;
+	margin-block: 56px;
+	margin-inline: auto;
+	padding-block: 22px;
+	padding-inline: 24px;
+	border: 1px solid var(--dsw-alias-border-l2);
+	border-radius: 12px;
+	text-align: center;
+}
+.ct-empty h2 { margin-block: 0 6px; font-size: 15px; font-weight: 600; }
+.ct-empty p { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 20px; }
+
+/* Turn Canvas */
+:has(.ct-canvasViewport) > [data-width-handle] { pointer-events: none; display: none; }
+.ct-canvasViewport {
+	position: relative;
+	z-index: 1;
+	inline-size: 100%;
+	block-size: 100%;
+	min-block-size: 460px;
+	overflow: hidden;
+	background: var(--dsw-alias-bg-base);
+	background-image: radial-gradient(color-mix(in oklch, var(--dsw-alias-border-l2) 70%, transparent) 1px, transparent 1px);
+	background-size: 20px 20px;
+	cursor: grab;
+	user-select: none;
+	touch-action: none;
+	font-family: var(--dsw-font-family, ui-sans-serif, system-ui, sans-serif);
+}
+.ct-canvasViewport[data-dragging="true"] { cursor: grabbing; }
+.ct-canvasTopBar {
+	position: absolute;
+	inset-block-start: 12px;
+	inset-inline: 16px;
+	z-index: 4;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	pointer-events: none;
+}
+.ct-canvasSummary, .ct-canvasToolbar {
+	pointer-events: auto;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	min-block-size: 32px;
+	padding-block: 3px;
+	padding-inline: 10px;
+	border: 1px solid var(--dsw-alias-border-l2);
+	border-radius: 10px;
+	background: color-mix(in oklch, var(--dsw-alias-bg-base) 88%, transparent);
+	backdrop-filter: blur(8px);
+	color: var(--dsw-alias-label-secondary);
+	font-size: 12px;
+	line-height: 18px;
+	font-variant-numeric: tabular-nums;
+}
+.ct-canvasToolbar { padding-inline: 4px; gap: 2px; }
+.ct-summaryDot { color: var(--dsw-alias-label-tertiary); }
+.ct-toolDivider {
+	inline-size: 1px;
+	block-size: 16px;
+	margin-inline: 3px;
+	background: var(--dsw-alias-border-l2);
+}
+.ct-zoomReadout {
+	min-inline-size: 40px;
+	text-align: center;
+	color: var(--dsw-alias-label-tertiary);
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+}
+.ct-toolBtn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 5px;
+	min-inline-size: 26px;
+	block-size: 26px;
+	padding-inline: 6px;
+	border: 0;
+	border-radius: 7px;
+	color: var(--dsw-alias-label-secondary);
+	background: transparent;
+	font: inherit;
+	font-size: 12px;
+	cursor: pointer;
+}
+.ct-toolBtn[data-active="true"] {
+	color: var(--dsw-alias-state-business-primary);
+	background: color-mix(in oklch, var(--dsw-alias-state-business-primary) 10%, transparent);
+}
+.ct-toolBtn:disabled { opacity: 0.38; cursor: not-allowed; }
+
+.ct-canvasStage {
+	position: absolute;
+	inset-block-start: 0;
+	inset-inline-start: 0;
+	transform-origin: 0 0;
+	will-change: transform;
+}
+.ct-canvasEdges {
+	position: absolute;
+	inset-block-start: 0;
+	inset-inline-start: 0;
+	pointer-events: none;
+	overflow: visible;
+}
+.ct-canvasEdge {
+	fill: none;
+	stroke: var(--dsw-alias-border-l2);
+	stroke-width: 1.4;
+}
+.ct-canvasEdge[data-active="true"] {
+	stroke: var(--dsw-alias-state-business-primary);
+	stroke-width: 2;
+}
+
+/* Collapsed Trunk / Linear Run Card */
+.ct-stackCard {
+	position: absolute;
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	gap: 4px;
+	padding-block: 9px;
+	padding-inline: 12px;
+	border: 1px dashed var(--dsw-alias-border-l3, var(--dsw-alias-border-l2));
+	border-radius: 12px;
+	color: var(--dsw-alias-label-secondary);
+	background: var(--dsw-alias-bg-base);
+	text-align: start;
+	cursor: pointer;
+}
+.ct-stackCard[data-current-path="true"] {
+	border-style: solid;
+	border-color: color-mix(in oklch, var(--dsw-alias-state-business-primary) 50%, var(--dsw-alias-border-l2));
+	background: color-mix(in oklch, var(--dsw-alias-state-business-primary) 5%, var(--dsw-alias-bg-base));
+}
+.ct-stackHeader {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+.ct-turnRange {
+	color: var(--dsw-alias-label-primary);
+	font-size: 12px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+.ct-stackCount {
+	color: var(--dsw-alias-label-tertiary);
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+}
+.ct-stackPreview {
+	overflow: clip;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--dsw-alias-label-tertiary);
+	font-size: 12px;
+	line-height: 16px;
+}
+
+/* Turn Card */
+.ct-turnCard {
+	position: absolute;
+	border: 1px solid var(--dsw-alias-border-l2);
+	border-radius: 12px;
+	background: var(--dsw-alias-bg-base);
+	color: var(--dsw-alias-label-primary);
+}
+.ct-turnCard[data-menu-open="true"] { z-index: 6; }
+.ct-turnCard[data-current-path="true"] {
+	border-color: color-mix(in oklch, var(--dsw-alias-state-business-primary) 45%, var(--dsw-alias-border-l2));
+	background: var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-base));
+}
+.ct-turnCard[data-current-terminal="true"] {
+	border-color: var(--dsw-alias-state-business-primary);
+	background: color-mix(in oklch, var(--dsw-alias-state-business-primary) 7%, var(--dsw-alias-bg-base));
+}
+.ct-turnCardMain {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	inline-size: 100%;
+	block-size: 100%;
+	padding-block: 9px;
+	padding-inline: 11px 30px;
+	border: 0;
+	border-radius: 11px;
+	color: inherit;
+	background: transparent;
+	font: inherit;
+	text-align: start;
+	cursor: pointer;
+	overflow: clip;
+}
+.ct-cardHeader, .ct-cardMetaRow {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	min-inline-size: 0;
+	overflow: clip;
+}
+.ct-turnBadge {
+	flex: none;
+	color: var(--dsw-alias-label-secondary);
+	font-size: 11px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+.ct-chip {
+	display: inline-flex;
+	align-items: center;
+	max-inline-size: 112px;
+	padding-block: 1px;
+	padding-inline: 6px;
+	border: 1px solid var(--dsw-alias-border-l2);
+	border-radius: 999px;
+	color: var(--dsw-alias-label-tertiary);
+	font-size: 10.5px;
+	line-height: 15px;
+	white-space: nowrap;
+	overflow: clip;
+	text-overflow: ellipsis;
+}
+.ct-chip[data-kind="current"] {
+	border-color: var(--dsw-alias-state-business-primary);
+	color: var(--dsw-alias-state-business-primary);
+}
+.ct-chip[data-kind="edit-assistant"] {
+	color: var(--dsw-alias-label-secondary);
+	background: var(--dsw-alias-interactive-bg-hover);
+}
+.ct-branchLabelPill {
+	display: inline-flex;
+	align-items: center;
+	max-inline-size: 150px;
+	padding-block: 1px;
+	padding-inline: 6px;
+	border-radius: 6px;
+	color: var(--dsw-alias-state-business-primary);
+	background: color-mix(in oklch, var(--dsw-alias-state-business-primary) 12%, transparent);
+	font-size: 11px;
+	font-weight: 550;
+	line-height: 16px;
+	white-space: nowrap;
+	overflow: clip;
+	text-overflow: ellipsis;
+}
+.ct-cardPrompt {
+	overflow: clip;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--dsw-alias-label-primary);
+	font-size: 12.5px;
+	font-weight: 550;
+	line-height: 18px;
+}
+.ct-cardPrompt[data-same="true"] {
+	color: var(--dsw-alias-label-tertiary);
+	font-weight: 400;
+	font-size: 11.5px;
+}
+.ct-cardReply {
+	display: -webkit-box;
+	overflow: clip;
+	color: var(--dsw-alias-label-secondary);
+	font-size: 12px;
+	line-height: 17px;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow-wrap: anywhere;
+}
+.ct-cardReply[data-pending="true"] {
+	color: var(--dsw-alias-label-tertiary);
+	font-style: italic;
+}
+
+.ct-cardMenuBtn {
+	position: absolute;
+	inset-block-start: 6px;
+	inset-inline-end: 6px;
+	z-index: 2;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	inline-size: 24px;
+	block-size: 24px;
+	padding: 0;
+	border: 0;
+	border-radius: 6px;
+	color: var(--dsw-alias-label-tertiary);
+	background: transparent;
+	cursor: pointer;
+}
+.ct-cardPopover {
+	position: absolute;
+	inset-block-start: 34px;
+	inset-inline-end: 6px;
+	z-index: 10;
+	inline-size: 224px;
+	padding: 8px;
+	border: 1px solid var(--dsw-alias-border-l2);
+	border-radius: 10px;
+	background: var(--dsw-alias-bg-base);
+	box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+	cursor: default;
+}
+.ct-popoverMenu { display: flex; flex-direction: column; gap: 2px; }
+.ct-popoverItem {
+	display: flex;
+	align-items: center;
+	inline-size: 100%;
+	min-block-size: 30px;
+	padding-block: 5px;
+	padding-inline: 8px;
+	border: 0;
+	border-radius: 7px;
+	color: var(--dsw-alias-label-primary);
+	background: transparent;
+	font: inherit;
+	font-size: 12.5px;
+	text-align: start;
+	cursor: pointer;
+}
+.ct-renameForm { display: flex; flex-direction: column; gap: 6px; }
+.ct-renameLabel { color: var(--dsw-alias-label-secondary); font-size: 11.5px; font-weight: 550; }
+.ct-renameInput {
+	inline-size: 100%;
+	min-block-size: 30px;
+	padding-block: 4px;
+	padding-inline: 8px;
+	border: 1px solid var(--dsw-alias-border-l2);
+	border-radius: 7px;
+	color: var(--dsw-alias-label-primary);
+	background: var(--dsw-alias-bg-base);
+	font: inherit;
+	font-size: 12.5px;
+}
+.ct-renameActions { display: flex; justify-content: flex-end; gap: 6px; }
+.ct-popoverSecondaryBtn, .ct-popoverPrimaryBtn {
+	min-block-size: 28px;
+	padding-block: 3px;
+	padding-inline: 9px;
+	border: 1px solid var(--dsw-alias-border-l2);
+	border-radius: 7px;
+	color: var(--dsw-alias-label-primary);
+	background: transparent;
+	font: inherit;
+	font-size: 12px;
+	cursor: pointer;
+}
+.ct-popoverPrimaryBtn {
+	border-color: var(--dsw-alias-state-business-primary);
+	color: #fff;
+	background: var(--dsw-alias-state-business-primary);
+}
+.ct-popoverError {
+	margin-block: 6px 0;
+	color: var(--dsw-alias-state-error-primary);
+	font-size: 11.5px;
+	line-height: 16px;
+}
+
+/* Inline Chat Controls & Split Regenerate */
+.ct-icon {
+	inline-size: 15px;
+	block-size: 15px;
+	flex: none;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.7;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+.ct-chevron { inline-size: 13px; block-size: 13px; }
+.ct-caret { inline-size: 11px; block-size: 11px; }
+
+.ct-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-block: 3px 5px; }
+.ct-inlineButton, .ct-branchButton {
+	position: relative;
+	display: inline-flex;
+	inline-size: 28px;
+	block-size: 28px;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	padding: 0;
+	border: 0;
+	border-radius: 6px;
+	color: var(--dsw-alias-label-tertiary);
+	background: transparent;
+	font: inherit;
+	cursor: pointer;
+}
+.ct-inlineButton:disabled, .ct-branchButton:disabled { opacity: 0.38; cursor: not-allowed; }
+
+.ct-splitGroup {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	border-radius: 6px;
+}
+.ct-splitChevron {
+	inline-size: 18px;
+	margin-inline-start: -2px;
+}
+.ct-modelPopover {
+	position: absolute;
+	inset-block-end: calc(100% + 6px);
+	inset-inline-start: 0;
+	z-index: 30;
+	min-inline-size: 220px;
+	max-inline-size: 280px;
+	max-block-size: 260px;
+	overflow-y: auto;
+	padding: 6px;
+	border: 1px solid var(--dsw-alias-border-l2);
+	border-radius: 10px;
+	background: var(--dsw-alias-bg-base);
+	box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+}
+.ct-modelPopoverTitle {
+	padding-block: 3px 5px;
+	padding-inline: 8px;
+	color: var(--dsw-alias-label-tertiary);
+	font-size: 11px;
+	font-weight: 550;
+}
+.ct-modelGroupLabel {
+	padding-block: 5px 2px;
+	padding-inline: 8px;
+	color: var(--dsw-alias-label-tertiary);
+	font-size: 10.5px;
+	font-weight: 600;
+}
+.ct-modelOption {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	inline-size: 100%;
+	min-block-size: 28px;
+	padding-block: 4px;
+	padding-inline: 8px;
+	border: 0;
+	border-radius: 6px;
+	color: var(--dsw-alias-label-primary);
+	background: transparent;
+	font: inherit;
+	font-size: 12.5px;
+	text-align: start;
+	cursor: pointer;
+}
+.ct-modelOption[data-current="true"] {
+	color: var(--dsw-alias-state-business-primary);
+	font-weight: 550;
+}
+
+.ct-branchNav {
+	order: 1;
+	display: inline-flex;
+	block-size: 28px;
+	align-items: center;
+	gap: 1px;
+	margin-inline: 2px;
+	color: var(--dsw-alias-label-tertiary);
+}
+.ct-branchButton { inline-size: 22px; }
+.ct-branchCounter {
+	min-inline-size: 32px;
+	text-align: center;
+	font-size: 11px;
+	line-height: 18px;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.ct-versionTag {
+	max-inline-size: 118px;
+	margin-inline-start: 3px;
+	padding-block: 1px;
+	padding-inline: 6px;
+	border: 1px solid var(--dsw-alias-border-l2);
+	border-radius: 999px;
+	color: var(--dsw-alias-label-secondary);
+	font-size: 10.5px;
+	line-height: 15px;
+	white-space: nowrap;
+	overflow: clip;
+	text-overflow: ellipsis;
+}
+.ct-inlineStatus { margin-inline: 4px; color: var(--dsw-alias-label-tertiary); font-size: 11px; white-space: nowrap; }
+.ct-inlineError {
+	max-inline-size: 240px;
+	overflow: clip;
+	margin-inline: 4px;
+	color: var(--dsw-alias-state-error-primary);
+	font-size: 11px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* Inline Editor */
+[data-ct-editing="true"] > :not(.ct-inlineEditor) { display: none !important; }
+.ct-inlineEditor {
+	box-sizing: border-box;
+	inline-size: 100%;
+	min-inline-size: 0;
+	padding: 12px;
+	border: 1px solid var(--dsw-alias-border-l2-darkmode-thin, var(--dsw-alias-border-l2));
+	border-radius: 14px;
+	color: var(--dsw-alias-label-primary);
+	background: var(--dsw-specific-input-major, var(--dsw-alias-bg-base));
+	box-shadow: var(--dsw-shadow-lv1);
+}
+.ct-inlineEditor[data-role="user"] {
+	inline-size: min(640px, 92%);
+	margin-inline-start: auto;
+	border-radius: 20px;
+	background: var(--dsw-specific-bubble, var(--dsw-alias-bg-base));
+}
+.ct-editorHeader {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 4px 12px;
+	margin-block-end: 8px;
+}
+.ct-editorTitle { color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 600; line-height: 18px; }
+.ct-editorHelp { color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 18px; }
+.ct-editorText {
+	display: block;
+	inline-size: 100%;
+	min-block-size: 112px;
+	max-block-size: min(50vh, 420px);
+	resize: vertical;
+	padding-block: 10px;
+	padding-inline: 12px;
+	border: 1px solid var(--dsw-alias-border-l2);
+	border-radius: 10px;
+	color: var(--dsw-alias-label-primary);
+	background: var(--dsw-alias-bg-base);
+	font: inherit;
+	font-size: 14.5px;
+	line-height: 22px;
+}
+.ct-editorFooter {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	justify-content: space-between;
+	gap: 10px;
+	margin-block-start: 10px;
+}
+.ct-editorSelectors {
+	display: flex;
+	flex-wrap: wrap;
+	flex: 1 1 auto;
+	gap: 8px;
+	min-inline-size: 0;
+}
+.ct-editorModel {
+	display: grid;
+	flex: 1 1 156px;
+	max-inline-size: 210px;
+	min-inline-size: 120px;
+	gap: 3px;
+	color: var(--dsw-alias-label-tertiary);
+	font-size: 11px;
+	line-height: 16px;
+}
+.ct-editorModel[data-field="effort"] {
+	flex: 0 1 124px;
+	min-inline-size: 104px;
+}
+.ct-editorSelect {
+	inline-size: 100%;
+	min-block-size: 34px;
+	padding-block: 5px;
+	padding-inline: 9px 26px;
+	border: 1px solid var(--dsw-alias-border-l2);
+	border-radius: 8px;
+	color: var(--dsw-alias-label-primary);
+	background: var(--dsw-alias-bg-base);
+	font: inherit;
+	font-size: 12.5px;
+}
+.ct-editorActions { display: flex; gap: 8px; margin-inline-start: auto; }
+.ct-editorButton {
+	min-block-size: 34px;
+	padding-block: 6px;
+	padding-inline: 13px;
+	border: 1px solid var(--dsw-alias-border-l2);
+	border-radius: 8px;
+	color: var(--dsw-alias-label-primary);
+	background: transparent;
+	font: inherit;
+	font-size: 12.5px;
+	cursor: pointer;
+}
+.ct-editorButton[data-primary="true"] {
+	border-color: var(--dsw-alias-state-business-primary);
+	color: #fff;
+	background: var(--dsw-alias-state-business-primary);
+}
+.ct-editorButton:disabled, .ct-editorSelect:disabled { opacity: 0.5; cursor: not-allowed; }
+.ct-error { flex-basis: 100%; margin-block: 4px 0; color: var(--dsw-alias-state-error-primary); font-size: 12px; line-height: 18px; }
+
+[data-ct-highlight="true"] {
+	border-radius: 12px;
+	outline: 2px solid color-mix(in oklch, var(--dsw-alias-state-business-primary) 55%, transparent);
+	outline-offset: 4px;
+}
+
+/* Focus, Hover & Motion (Good CSS) */
+:is(.ct-toolBtn, .ct-stackCard, .ct-turnCardMain, .ct-cardMenuBtn, .ct-popoverItem, .ct-popoverSecondaryBtn, .ct-popoverPrimaryBtn, .ct-inlineButton, .ct-branchButton, .ct-modelOption, .ct-editorButton, .ct-editorText, .ct-editorSelect, .ct-renameInput):focus-visible {
+	outline: 2px solid var(--dsw-alias-state-business-primary);
+	outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.ct-toolBtn:hover:not(:disabled),
+	.ct-cardMenuBtn:hover:not(:disabled),
+	.ct-popoverItem:hover:not(:disabled),
+	.ct-popoverSecondaryBtn:hover:not(:disabled),
+	.ct-inlineButton:hover:not(:disabled),
+	.ct-branchButton:hover:not(:disabled),
+	.ct-modelOption:hover:not(:disabled),
+	.ct-editorButton:not([data-primary="true"]):hover:not(:disabled) {
+		color: var(--dsw-alias-label-primary);
+		background: var(--dsw-alias-interactive-bg-hover);
+	}
+	.ct-turnCard:hover { border-color: var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); }
+	.ct-stackCard:hover { border-color: var(--dsw-alias-state-business-primary); }
+	.ct-editorButton[data-primary="true"]:hover:not(:disabled),
+	.ct-popoverPrimaryBtn:hover:not(:disabled) {
+		filter: brightness(1.06);
+	}
+}
+
+:is(.ct-toolBtn, .ct-inlineButton, .ct-branchButton, .ct-editorButton, .ct-popoverPrimaryBtn, .ct-popoverSecondaryBtn):active:not(:disabled) {
+	transform: scale(0.97);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	:is(.ct-toolBtn, .ct-inlineButton, .ct-branchButton, .ct-editorButton, .ct-turnCard, .ct-stackCard) {
+		transition: background-color 140ms ease-out, border-color 140ms ease-out, color 140ms ease-out, transform 140ms ease-out;
+	}
+}
+
+@media (hover: none) and (pointer: coarse) {
+	.ct-inlineButton, .ct-branchButton { inline-size: 40px; block-size: 40px; }
+	.ct-branchNav { block-size: 40px; }
+	.ct-cardMenuBtn { inline-size: 36px; block-size: 36px; }
+}
 `
 
 function installStyles() {
-  if (typeof document === 'undefined') return
-  const id = 'dsh-conversation-tree/client.css'
-  if (document.querySelector(`style[data-plugin-css="${id}"]`) !== null) return
-  const tag = document.createElement('style')
-  tag.setAttribute('data-plugin-css', id)
-  tag.dataset.plugin = NS
-  tag.textContent = css
-  document.head.appendChild(tag)
+	if (typeof document === 'undefined') return () => {}
+	const id = 'dsh-conversation-tree/client.css'
+	const existing = document.querySelector(`style[data-plugin-css="${id}"]`)
+	if (existing !== null) {
+		existing.textContent = css
+		return () => {}
+	}
+	const tag = document.createElement('style')
+	tag.setAttribute('data-plugin-css', id)
+	tag.dataset.plugin = NS
+	tag.textContent = css
+	document.head.appendChild(tag)
+	return () => { tag.remove() }
 }
-
-installStyles()
 
 function Icon({ kind }) {
-  const paths = kind === 'regenerate'
-    ? <><path d="M3 7a6 6 0 1 1 1.5 6"/><path d="M3 3v4h4"/></>
-    : kind === 'previous'
-      ? <path d="m11 4-4 5 4 5"/>
-      : kind === 'next'
-        ? <path d="m7 4 4 5-4 5"/>
-    : kind === 'tree'
-      ? <><path d="M8 3v4M4 13v-2a4 4 0 0 1 4-4 4 4 0 0 1 4 4v2"/><rect x="2" y="13" width="4" height="3" rx="1"/><rect x="10" y="13" width="4" height="3" rx="1"/></>
-      : <><path d="M3 13.5V16h2.5L14 7.5 11.5 5 3 13.5Z"/><path d="m10.5 6 2.5 2.5"/></>
-  return <svg className={kind === 'previous' || kind === 'next' ? 'ct-icon ct-chevron' : 'ct-icon'} viewBox="0 0 18 18" aria-hidden="true">{paths}</svg>
-}
-
-function useConversationTree(loadNavigation, sessionId, running) {
-  const [state, setState] = useState({ status: 'loading', tree: null, error: null })
-  useEffect(() => {
-    let current = true
-    setState({ status: 'loading', tree: null, error: null })
-    void loadNavigation(sessionId).then(result => {
-      if (!current) return
-      if (!result?.ok) {
-        setState({ status: 'error', tree: null, error: resultError(result) })
-        return
-      }
-      setState({ status: 'ready', tree: result.value?.tree ?? null, error: null })
-    }).catch(cause => {
-      if (current) setState({ status: 'error', tree: null, error: cause instanceof Error ? cause.message : String(cause) })
-    })
-    return () => { current = false }
-  }, [loadNavigation, running, sessionId])
-  return state
-}
-
-function MessageNode({ node, currentId, openSession, t }) {
-  const currentPath = node.sessionIds.includes(currentId)
-  const currentTerminal = node.terminalSessionIds.includes(currentId)
-  const targetSession = currentPath
-    ? currentId
-    : node.terminalSessionIds.at(-1) ?? node.sessionIds.at(-1)
-  const role = t(node.role === 'user' ? 'message.user' : 'message.assistant')
-  const text = node.text === '' ? t('message.nonText') : node.text
-  const actionKey = node.action === 'edit-user'
-    ? 'action.editUser'
-    : node.action === 'edit-assistant'
-      ? 'action.editAssistant'
-      : node.action === 'regenerate'
-        ? 'action.regenerate'
-        : null
-  return (
-    <li className="ct-messageItem">
-      <button
-        type="button"
-        className="ct-message"
-        data-current-path={currentPath ? 'true' : 'false'}
-        data-current-terminal={currentTerminal ? 'true' : 'false'}
-        aria-current={currentTerminal ? 'page' : undefined}
-        aria-label={t('tree.open', { role, text })}
-        onClick={() => { if (targetSession !== undefined) openSession(targetSession) }}
-      >
-        <span className="ct-messageHeader">
-          <span className="ct-messageRole" data-role={node.role}>{role}</span>
-          <span className="ct-turn">{t('tree.turn', { count: String(node.turn) })}</span>
-          {actionKey !== null && <span className="ct-pill">{t(actionKey)}</span>}
-          {currentTerminal && <span className="ct-pill" data-current="true">{t('status.currentBranch')}</span>}
-          {node.children.length > 1 && <span className="ct-pill">{t('tree.versions', { count: String(node.children.length) })}</span>}
-        </span>
-        <span className="ct-messageText" title={text}>{text}</span>
-      </button>
-      {node.children.length > 0 && (
-        <ol className="ct-messageChildren" data-fork={node.children.length > 1 ? 'true' : 'false'}>
-          {node.children.map(child => (
-            <MessageNode key={child.id} node={child} currentId={currentId} openSession={openSession} t={t} />
-          ))}
-        </ol>
-      )}
-    </li>
-  )
-}
-
-export function ConversationTreeView({ sessionId, useSession, loadNavigation, openSession, t }) {
-  const running = useSession(snapshot => snapshot.running)
-  const { status, tree, error } = useConversationTree(loadNavigation, sessionId, running)
-  const stats = useMemo(() => conversationTreeStats(tree), [tree])
-  if (status !== 'ready' || tree === null || tree.children.length === 0) {
-    const failed = status === 'error'
-    return (
-      <section className="ct-page">
-        <div className="ct-empty" role={failed ? 'alert' : 'status'}>
-          <h2>{failed ? t('tree.error', { message: error ?? 'unknown error' }) : status === 'loading' ? t('tree.loading') : t('tree.emptyTitle')}</h2>
-          {!failed && status === 'ready' && <p>{t('tree.emptyBody')}</p>}
-        </div>
-      </section>
-    )
-  }
-  return (
-    <section className="ct-page" aria-labelledby="ct-tree-title">
-      <header className="ct-hero">
-        <p className="ct-eyebrow"><Icon kind="tree" />{t('view.tree')}</p>
-        <h1 className="ct-title" id="ct-tree-title">{t('tree.title')}</h1>
-        <p className="ct-description">{t('tree.description')}</p>
-        <ul className="ct-stats" aria-label={t('tree.title')}>
-          <li className="ct-stat">{t('tree.sessions', { count: String(stats.sessions) })}</li>
-          <li className="ct-stat">{t('tree.messages', { count: String(stats.messages) })}</li>
-          <li className="ct-stat">{t('tree.forks', { count: String(stats.forks) })}</li>
-        </ul>
-      </header>
-      <nav className="ct-treeWrap" aria-label={t('tree.title')}>
-        <ol className="ct-messageTree" data-fork={tree.children.length > 1 ? 'true' : 'false'}>
-          {tree.children.map(child => (
-            <MessageNode key={child.id} node={child} currentId={tree.currentId} openSession={openSession} t={t} />
-          ))}
-        </ol>
-      </nav>
-    </section>
-  )
-}
-
-function InlineEditor({ action, initialText, busy, error, directory, onCancel, onSubmit, t }) {
-  const [text, setText] = useState(initialText)
-  const textarea = useRef(null)
-  const userEdit = action === 'edit-user'
-  const modelState = useSyncExternalStore(
-    listener => directory.store.subscribe(listener),
-    () => directory.store.getSnapshot(),
-  )
-  const [modelTouched, setModelTouched] = useState(false)
-  const [selection, setSelection] = useState(() => modelState.current === null
-    ? null
-    : plainModelSelection(modelState.current))
-  const choices = useMemo(() => modelState.groups.flatMap(group => group.models.map(model => ({
-    key: JSON.stringify([group.id, model.id]),
-    group: group.name,
-    label: model.name,
-    selection: {
-      provider: group.id,
-      model: model.id,
-      ...(model.reasoning?.defaultEffort === undefined
-        ? {}
-        : { reasoningEffort: model.reasoning.defaultEffort }),
-    },
-  }))), [modelState.groups])
-  const selectedKey = choices.find(choice => choice.selection.provider === selection?.provider
-    && choice.selection.model === selection?.model)?.key ?? ''
-  useEffect(() => {
-    textarea.current?.focus()
-    textarea.current?.setSelectionRange(initialText.length, initialText.length)
-  }, [initialText])
-  useEffect(() => { void directory.load().catch(() => {}) }, [directory])
-  useEffect(() => {
-    if (!modelTouched && modelState.current !== null) {
-      setSelection(plainModelSelection(modelState.current))
-    }
-  }, [modelState.current, modelTouched])
-  const blank = text.trim() === ''
-  const modelStatus = modelState.error !== null
-    ? t('editor.modelError', { message: modelState.error })
-    : selection === null && modelState.status === 'loading'
-      ? t('editor.modelLoading')
-      : selection === null
-        ? t('editor.modelUnavailable')
-        : null
-  return (
-    <form
-      className="ct-inlineEditor"
-      data-role={userEdit ? 'user' : 'assistant'}
-      onKeyDown={event => {
-        if (event.key === 'Escape' && !busy) {
-          event.preventDefault()
-          onCancel()
-        }
-      }}
-      onSubmit={event => {
-        event.preventDefault()
-        if (!busy && !blank && selection !== null) onSubmit(text, selection)
-      }}
-    >
-      <div className="ct-editorHeader">
-        <span className="ct-editorTitle">{t(userEdit ? 'action.editUser' : 'action.editAssistant')}</span>
-        <span className="ct-editorHelp">{t('editor.help')}</span>
-      </div>
-      <label>
-        <textarea
-          ref={textarea}
-          className="ct-editorText"
-          value={text}
-          disabled={busy}
-          onChange={event => { setText(event.target.value) }}
-          aria-label={t(userEdit ? 'action.editUser' : 'action.editAssistant')}
-        />
-      </label>
-      {blank && <p className="ct-error">{t('error.blank')}</p>}
-      {error !== null && <p className="ct-error" role="alert">{error}</p>}
-      {modelStatus !== null && <p className="ct-error" role="alert">{modelStatus}</p>}
-      <div className="ct-editorFooter">
-        <label className="ct-editorModel">
-          <span>{t('editor.model')}</span>
-          <select
-            className="ct-editorSelect"
-            value={selectedKey}
-            disabled={busy || choices.length === 0}
-            onChange={event => {
-              const choice = choices.find(item => item.key === event.target.value)
-              if (choice === undefined) return
-              setModelTouched(true)
-              setSelection(choice.selection)
-            }}
-          >
-            {selectedKey === '' && (
-              <option value="">
-                {selection === null
-                  ? t(modelState.status === 'loading' ? 'editor.modelLoading' : 'editor.modelUnavailable')
-                  : `${selection.provider} / ${selection.model}`}
-              </option>
-            )}
-            {modelState.groups.map(group => (
-              <optgroup key={group.id} label={group.name}>
-                {choices.filter(choice => choice.selection.provider === group.id).map(choice => (
-                  <option key={choice.key} value={choice.key}>{choice.label}</option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
-        </label>
-        <div className="ct-editorActions">
-          <button type="button" className="ct-editorButton" disabled={busy} onClick={onCancel}>
-            {t('editor.cancel')}
-          </button>
-          <button
-            type="submit"
-            className="ct-editorButton"
-            data-primary="true"
-            disabled={busy || blank || selection === null}
-          >
-            {t('editor.save')}
-          </button>
-        </div>
-      </div>
-    </form>
-  )
-}
-
-export function selectTurnActions(owner) {
-  const turn = owner?.turn
-  return turn?.status === 'closed'
-    ? { turn: turn.turn }
-    : null
+	const paths = kind === 'regenerate'
+		? <><path d="M3 7a6 6 0 1 1 1.5 6" /><path d="M3 3v4h4" /></>
+		: kind === 'previous'
+			? <path d="m11 4-4 5 4 5" />
+			: kind === 'next'
+				? <path d="m7 4 4 5-4 5" />
+				: kind === 'caret'
+					? <path d="m5 7 4 4 4-4" />
+					: <><path d="M3 13.5V16h2.5L14 7.5 11.5 5 3 13.5Z" /><path d="m10.5 6 2.5 2.5" /></>
+	const cls = kind === 'previous' || kind === 'next'
+		? 'ct-icon ct-chevron'
+		: kind === 'caret'
+			? 'ct-icon ct-caret'
+			: 'ct-icon'
+	return <svg className={cls} viewBox="0 0 18 18" aria-hidden="true">{paths}</svg>
 }
 
 function resultError(result) {
-  return result?.ok === false && typeof result.error?.message === 'string'
-    ? result.error.message
-    : 'unknown error'
+	return result?.error?.message ?? 'unknown error'
 }
 
-function useBranchNavigation(loadNavigation, sessionId, turn, role, running) {
-  const [all, setAll] = useState(null)
-  useEffect(() => {
-    let current = true
-    setAll(null)
-    if (!Number.isSafeInteger(turn)) return () => { current = false }
-    void loadNavigation(sessionId).then(result => {
-      if (current && result?.ok) setAll(result.value)
-    })
-    return () => { current = false }
-  }, [loadNavigation, role, running, sessionId, turn])
-  return all?.[role]?.[turn] ?? null
+function modelKey(provider, model) {
+	return JSON.stringify([provider, model])
 }
 
-function useBranchMutation({ sessionId, turn, createBranch, openBranch, t }) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(null)
-  const abort = useRef(null)
-  useEffect(() => () => { abort.current?.abort() }, [])
-
-  const run = async (action, text, modelSelection, onCreated) => {
-    setBusy(true)
-    setError(null)
-    const controller = new AbortController()
-    abort.current = controller
-    try {
-      const result = await createBranch({
-        sessionId,
-        action,
-        turn,
-        ...(text === undefined ? {} : { text }),
-        ...(modelSelection === undefined ? {} : { modelSelection }),
-      }, controller.signal)
-      if (!result?.ok) throw new Error(resultError(result))
-      onCreated?.()
-      await openBranch(result.value.sessionId)
-    } catch (cause) {
-      if (controller.signal.aborted) return
-      const message = cause instanceof Error ? cause.message : String(cause)
-      setError(t('error.branch', { message }))
-    } finally {
-      if (!controller.signal.aborted) setBusy(false)
-    }
-  }
-  return { busy, error, setError, run }
+function parseModelKey(value) {
+	try {
+		const parsed = JSON.parse(value)
+		return Array.isArray(parsed) && typeof parsed[0] === 'string' && typeof parsed[1] === 'string'
+			? { provider: parsed[0], model: parsed[1] }
+			: null
+	} catch {
+		return null
+	}
 }
 
-function BranchNavigator({ navigation, openBranch, t }) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(null)
-  if (navigation === null || navigation.ids.length < 2) return null
-  const move = async index => {
-    setBusy(true)
-    setError(null)
-    try {
-      await openBranch(navigation.ids[index])
-    } catch (cause) {
-      const message = cause instanceof Error ? cause.message : String(cause)
-      setError(t('branch.error', { message }))
-      setBusy(false)
-    }
-  }
-  return (
-    <>
-      <nav className="ct-branchNav" aria-label={t('branch.label')}>
-        <button
-          type="button"
-          className="ct-branchButton"
-          aria-label={t('branch.previous')}
-          title={t('branch.previous')}
-          disabled={busy || navigation.index === 0}
-          onClick={() => { void move(navigation.index - 1) }}
-        >
-          <Icon kind="previous" />
-        </button>
-        <span className="ct-branchCounter" aria-live="polite">
-          {navigation.index + 1} / {navigation.ids.length}
-        </span>
-        <button
-          type="button"
-          className="ct-branchButton"
-          aria-label={t('branch.next')}
-          title={t('branch.next')}
-          disabled={busy || navigation.index === navigation.ids.length - 1}
-          onClick={() => { void move(navigation.index + 1) }}
-        >
-          <Icon kind="next" />
-        </button>
-      </nav>
-      {error !== null && <span className="ct-inlineError" role="alert" title={error}>{error}</span>}
-    </>
-  )
+function useModelDirectory(getModelDirectory, sessionId, enabled) {
+	const directory = useMemo(
+		() => (enabled ? getModelDirectory(sessionId) : null),
+		[enabled, getModelDirectory, sessionId],
+	)
+	const subscribe = useCallback(
+		listener => (directory === null ? () => {} : directory.store.subscribe(listener)),
+		[directory],
+	)
+	const getSnapshot = useCallback(
+		() => (directory === null ? null : directory.store.getSnapshot()),
+		[directory],
+	)
+	const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+	useEffect(() => {
+		if (directory !== null && snapshot?.status === 'idle') void directory.load()
+	}, [directory, snapshot?.status])
+	return snapshot
 }
 
-function EditButton({ kind = 'edit', label, disabled, onClick }) {
-  return (
-    <button
-      type="button"
-      className="ct-inlineButton"
-      aria-label={label}
-      title={label}
-      disabled={disabled}
-      onClick={onClick}
-    >
-      <Icon kind={kind} />
-    </button>
-  )
+function flattenCatalogGroups(snapshot) {
+	const rawGroups = snapshot?.groups ?? snapshot?.catalog ?? []
+	const groups = []
+	for (const item of rawGroups) {
+		const group = item?.kind === 'group' ? item.group : item
+		if (!group || !Array.isArray(group.models) || group.models.length === 0) continue
+		groups.push({
+			providerId: group.id,
+			providerName: group.name,
+			models: group.models.map(model => ({
+				provider: group.id,
+				model: model.id,
+				label: model.name,
+				defaultEffort: model.reasoning?.defaultEffort,
+				efforts: model.reasoning?.efforts ?? [],
+			})),
+		})
+	}
+	return groups
 }
 
-export function UserBranchActions({ matched, sessionId, useSession, useChat, createBranch, loadNavigation, openBranch, getModelDirectory, t }) {
-  const turn = matched.turn
-  const userText = useChat(chat => turnUserText({ chat }, turn))
-  const userNodeKey = useChat(chat => turnUserNodeKey({ chat }, turn))
-  const running = useSession(snapshot => snapshot.running)
-  const navigation = useBranchNavigation(loadNavigation, sessionId, turn, 'user', running)
-  const [seat, setSeat] = useState(null)
-  const [editorSeat, setEditorSeat] = useState(null)
-  const [editing, setEditing] = useState(false)
-  const mutation = useBranchMutation({ sessionId, turn, createBranch, openBranch, t })
-  useEffect(() => {
-    if (typeof document === 'undefined') return
-    setSeat(findUserActionSeat(document, userNodeKey))
-    setEditorSeat(findMessageEditSeat(document, userNodeKey))
-  }, [userNodeKey])
-  useEffect(() => {
-    if (!editing || editorSeat === null) return
-    editorSeat.setAttribute('data-ct-editing', 'true')
-    return () => { editorSeat.removeAttribute('data-ct-editing') }
-  }, [editing, editorSeat])
+/**
+ * Family-scoped SWR store: one RPC populates counters for EVERY session in the
+ * conversation family plus the Turn Canvas tree, enabling 0ms switching.
+ */
+function createFamilyStore(ctx, onMetadataSync) {
+	const familyByRoot = new Map()
+	const rootBySession = new Map()
+	const inflightByRoot = new Map()
+	const listeners = new Set()
+	let version = 0
 
-  const controls = seat === null ? null : createPortal((
-    <>
-      <EditButton
-        label={t('action.editUser')}
-        disabled={mutation.busy || userText === ''}
-        onClick={() => {
-          mutation.setError(null)
-          setEditing(true)
-        }}
-      />
-      <BranchNavigator navigation={navigation} openBranch={openBranch} t={t} />
-      {mutation.busy && <span className="ct-inlineStatus" role="status">{t('action.working')}</span>}
-      {mutation.error !== null && !editing && (
-        <span className="ct-inlineError" role="alert" title={mutation.error}>{mutation.error}</span>
-      )}
-    </>
-  ), seat)
+	const notify = () => {
+		version++
+		for (const listener of listeners) listener()
+	}
 
-  return (
-    <>
-      {controls}
-      {editing && editorSeat !== null && createPortal((
-        <InlineEditor
-          action="edit-user"
-          initialText={userText}
-          busy={mutation.busy}
-          error={mutation.error}
-          directory={getModelDirectory(sessionId)}
-          onCancel={() => { setEditing(false); mutation.setError(null) }}
-          onSubmit={(text, modelSelection) => {
-            void mutation.run('edit-user', text, modelSelection, () => { setEditing(false) })
-          }}
-          t={t}
-        />
-      ), editorSeat)}
-    </>
-  )
+	const rootForSession = sessionId => {
+		const known = rootBySession.get(sessionId)
+		if (typeof known === 'string' && known !== '') return known
+		const list = ctx.sessions?.list?.getSnapshot?.()
+		return familyHintIds(list, sessionId).rootId
+	}
+
+	const getSessionSnapshot = sessionId => {
+		const rootId = rootForSession(sessionId)
+		const entry = familyByRoot.get(rootId)
+		if (entry === undefined) return null
+		const counters = entry.bySession?.[sessionId]
+		if (counters === undefined) return null
+		return {
+			user: counters.user ?? {},
+			assistant: counters.assistant ?? {},
+			tree: entry.tree ? { ...entry.tree, currentId: sessionId } : null,
+			metadata: entry.metadata,
+			version,
+		}
+	}
+
+	const revalidate = async (sessionId, force = false) => {
+		if (typeof sessionId !== 'string' || sessionId === '') return null
+		const list = ctx.sessions?.list?.getSnapshot?.()
+		const hinted = familyHintIds(list, sessionId)
+		const lookupRoot = rootBySession.get(sessionId) ?? hinted.rootId
+		if (!force && inflightByRoot.has(lookupRoot)) return inflightByRoot.get(lookupRoot)
+
+		const task = ctx.connection.rpc.call('/dsh-conversation-tree', 'navigation', {
+			sessionId,
+			hintSessionIds: hinted.ids,
+		}).then(result => {
+			if (result?.ok && result.value) {
+				const canonicalRoot = result.value.tree?.rootSessionId ?? lookupRoot
+				const prev = familyByRoot.get(canonicalRoot) ?? familyByRoot.get(lookupRoot)
+				const bySession = {
+					...(prev?.bySession ?? {}),
+					...(result.value.bySession ?? {
+						[sessionId]: {
+							user: result.value.user ?? {},
+							assistant: result.value.assistant ?? {},
+						},
+					}),
+				}
+				if (canonicalRoot !== lookupRoot) familyByRoot.delete(lookupRoot)
+				for (const memberId of Object.keys(bySession)) {
+					rootBySession.set(memberId, canonicalRoot)
+				}
+				rootBySession.set(sessionId, canonicalRoot)
+				familyByRoot.set(canonicalRoot, {
+					bySession,
+					tree: result.value.tree ?? null,
+					metadata: result.value.metadata ?? { labels: {}, detached: {} },
+				})
+				onMetadataSync?.(result.value.metadata)
+				notify()
+			}
+			return result
+		}).finally(() => {
+			if (inflightByRoot.get(lookupRoot) === task) inflightByRoot.delete(lookupRoot)
+		})
+
+		inflightByRoot.set(lookupRoot, task)
+		return task
+	}
+
+	return {
+		subscribe(listener) {
+			listeners.add(listener)
+			return () => { listeners.delete(listener) }
+		},
+		getVersion: () => version,
+		getSessionSnapshot,
+		revalidate,
+		clear() {
+			familyByRoot.clear()
+			rootBySession.clear()
+			notify()
+		},
+	}
+}
+
+function useSwrNavigation(navStore, sessionId, running) {
+	const subscribe = useCallback(listener => navStore.subscribe(listener), [navStore])
+	const version = useSyncExternalStore(subscribe, navStore.getVersion, navStore.getVersion)
+	const cached = useMemo(() => {
+		void version
+		return navStore.getSessionSnapshot(sessionId)
+	}, [navStore, sessionId, version])
+
+	const [fetchState, setFetchState] = useState({ status: 'idle', error: null })
+
+	useEffect(() => {
+		let alive = true
+		if (cached === null) setFetchState({ status: 'loading', error: null })
+		void navStore.revalidate(sessionId, true).then(result => {
+			if (!alive) return
+			if (!result?.ok) {
+				setFetchState({ status: 'error', error: resultError(result) })
+				return
+			}
+			setFetchState({ status: 'ready', error: null })
+		}).catch(cause => {
+			if (alive) {
+				setFetchState({
+					status: 'error',
+					error: cause instanceof Error ? cause.message : String(cause),
+				})
+			}
+		})
+		return () => { alive = false }
+	}, [navStore, sessionId, running])
+
+	return {
+		user: cached?.user ?? {},
+		assistant: cached?.assistant ?? {},
+		tree: cached?.tree ?? null,
+		status: cached !== null ? 'ready' : fetchState.status,
+		error: cached !== null ? null : fetchState.error,
+	}
+}
+
+function versionBadgeInfo(versions, index, t) {
+	if (!Array.isArray(versions) || versions.length < 2) return null
+	const current = versions[index]
+	if (!current) return null
+	if (typeof current.label === 'string' && current.label !== '') {
+		return { text: current.label, title: current.label }
+	}
+	if (current.action === 'edit-assistant') {
+		return { text: t('badge.edited'), title: t('badge.editAssistant') }
+	}
+	const models = new Set(versions.map(v => v.model).filter(Boolean))
+	if (models.size > 1 && current.model) {
+		return { text: formatShortModel(current.model), title: current.model }
+	}
+	return null
+}
+
+function versionTooltip(versions, targetIndex, fallbackLabel, t) {
+	const item = versions?.[targetIndex]
+	if (!item) return fallbackLabel
+	const parts = [fallbackLabel]
+	if (item.label) parts.push(item.label)
+	else if (item.action === 'edit-assistant') parts.push(t('badge.edited'))
+	if (item.model) parts.push(formatShortModel(item.model))
+	return parts.join(' · ')
+}
+
+function BranchCounter({ branch, disabled, openBranch, onError, t }) {
+	const [switching, setSwitching] = useState(false)
+	if (branch === undefined || branch.ids.length < 2) return null
+	const previousId = branch.ids[branch.index - 1]
+	const nextId = branch.ids[branch.index + 1]
+	const badge = versionBadgeInfo(branch.versions, branch.index, t)
+
+	const go = async targetId => {
+		if (targetId === undefined) return
+		setSwitching(true)
+		onError(null)
+		try {
+			await openBranch(targetId)
+		} catch (error) {
+			onError(t('branch.error', { message: error instanceof Error ? error.message : String(error) }))
+		} finally {
+			setSwitching(false)
+		}
+	}
+
+	return (
+		<span className="ct-branchNav" role="group" aria-label={t('branch.label')}>
+			<button
+				type="button"
+				className="ct-branchButton"
+				disabled={disabled || switching || previousId === undefined}
+				aria-label={t('branch.previous')}
+				title={versionTooltip(branch.versions, branch.index - 1, t('branch.previous'), t)}
+				onClick={() => { void go(previousId) }}
+			>
+				<Icon kind="previous" />
+			</button>
+			<span className="ct-branchCounter">
+				{`${String(branch.index + 1)} / ${String(branch.ids.length)}`}
+			</span>
+			<button
+				type="button"
+				className="ct-branchButton"
+				disabled={disabled || switching || nextId === undefined}
+				aria-label={t('branch.next')}
+				title={versionTooltip(branch.versions, branch.index + 1, t('branch.next'), t)}
+				onClick={() => { void go(nextId) }}
+			>
+				<Icon kind="next" />
+			</button>
+			{badge !== null && (
+				<span className="ct-versionTag" title={badge.title}>{badge.text}</span>
+			)}
+		</span>
+	)
+}
+
+function RegenerateSplitControl({
+	sessionId,
+	disabled,
+	getModelDirectory,
+	onRegenerate,
+	t,
+}) {
+	const [menuOpen, setMenuOpen] = useState(false)
+	const wrapRef = useRef(null)
+	const directory = useModelDirectory(getModelDirectory, sessionId, menuOpen)
+	const groups = useMemo(() => flattenCatalogGroups(directory), [directory])
+	const current = directory?.current
+
+	useEffect(() => {
+		if (!menuOpen) return
+		const handlePointer = event => {
+			if (wrapRef.current && !wrapRef.current.contains(event.target)) {
+				setMenuOpen(false)
+			}
+		}
+		const handleKey = event => {
+			if (event.key === 'Escape') setMenuOpen(false)
+		}
+		document.addEventListener('pointerdown', handlePointer)
+		document.addEventListener('keydown', handleKey)
+		return () => {
+			document.removeEventListener('pointerdown', handlePointer)
+			document.removeEventListener('keydown', handleKey)
+		}
+	}, [menuOpen])
+
+	return (
+		<span ref={wrapRef} className="ct-splitGroup">
+			<button
+				type="button"
+				className="ct-inlineButton"
+				disabled={disabled}
+				aria-label={t('action.regenerate')}
+				title={t('action.regenerate')}
+				onClick={() => onRegenerate(undefined)}
+			>
+				<Icon kind="regenerate" />
+			</button>
+			<button
+				type="button"
+				className="ct-inlineButton ct-splitChevron"
+				disabled={disabled}
+				aria-label={t('action.regenerateWithModel')}
+				aria-expanded={menuOpen}
+				title={t('action.regenerateWithModel')}
+				onClick={() => setMenuOpen(prev => !prev)}
+			>
+				<Icon kind="caret" />
+			</button>
+
+			{menuOpen && (
+				<div className="ct-modelPopover" role="menu" aria-label={t('modelMenu.title')}>
+					<div className="ct-modelPopoverTitle">{t('modelMenu.title')}</div>
+					{(directory === null || directory.status === 'idle' || directory.status === 'loading') && (
+						<div className="ct-modelGroupLabel">{t('editor.modelLoading')}</div>
+					)}
+					{directory?.status === 'error' && (
+						<div className="ct-modelGroupLabel">{t('editor.modelError', { message: directory.error })}</div>
+					)}
+					{directory?.status === 'ready' && groups.length === 0 && (
+						<div className="ct-modelGroupLabel">{t('editor.modelUnavailable')}</div>
+					)}
+					{groups.map(group => (
+						<div key={group.providerId}>
+							<div className="ct-modelGroupLabel">{group.providerName}</div>
+							{group.models.map(option => {
+								const isCurrent = current?.provider === option.provider && current?.model === option.model
+								return (
+									<button
+										key={modelKey(option.provider, option.model)}
+										type="button"
+										role="menuitem"
+										className="ct-modelOption"
+										data-current={isCurrent ? 'true' : 'false'}
+										onClick={() => {
+											setMenuOpen(false)
+											onRegenerate({
+												provider: option.provider,
+												model: option.model,
+												...(option.defaultEffort === undefined ? {} : { reasoningEffort: option.defaultEffort }),
+											})
+										}}
+									>
+										<span>{option.label}</span>
+										{isCurrent && <span aria-hidden="true">✓</span>}
+									</button>
+								)
+							})}
+						</div>
+					))}
+				</div>
+			)}
+		</span>
+	)
+}
+
+function InlineMessageEditor({
+	sessionId,
+	role,
+	initialText,
+	showModelSelector,
+	busy,
+	error,
+	getModelDirectory,
+	onCancel,
+	onSubmit,
+	t,
+}) {
+	const [text, setText] = useState(initialText)
+	const [selectedKey, setSelectedKey] = useState('')
+	const [selectedEffort, setSelectedEffort] = useState('')
+	const [localError, setLocalError] = useState(null)
+
+	const directory = useModelDirectory(getModelDirectory, sessionId, showModelSelector)
+	const groups = useMemo(() => flattenCatalogGroups(directory), [directory])
+	const flatOptions = useMemo(() => groups.flatMap(group => group.models.map(item => ({
+		...item,
+		fullLabel: `${group.providerName} / ${item.label}`,
+	}))), [groups])
+
+	useEffect(() => { setText(initialText) }, [initialText])
+
+	useEffect(() => {
+		if (!showModelSelector) return
+		const current = directory?.current
+		const currentKey = current === null || current === undefined
+			? ''
+			: modelKey(current.provider, current.model)
+		setSelectedKey(previous => {
+			if (previous !== '' && flatOptions.some(option => modelKey(option.provider, option.model) === previous)) {
+				return previous
+			}
+			if (currentKey !== '' && flatOptions.some(option => modelKey(option.provider, option.model) === currentKey)) {
+				return currentKey
+			}
+			return flatOptions[0] ? modelKey(flatOptions[0].provider, flatOptions[0].model) : ''
+		})
+	}, [directory?.current, flatOptions, showModelSelector])
+
+	const chosenOption = useMemo(
+		() => flatOptions.find(item => modelKey(item.provider, item.model) === selectedKey) ?? null,
+		[flatOptions, selectedKey],
+	)
+
+	useEffect(() => {
+		if (!chosenOption) {
+			setSelectedEffort('')
+			return
+		}
+		const current = directory?.current
+		if (current?.provider === chosenOption.provider
+			&& current?.model === chosenOption.model
+			&& typeof current?.reasoningEffort === 'string') {
+			setSelectedEffort(current.reasoningEffort)
+		} else {
+			setSelectedEffort(chosenOption.defaultEffort ?? '')
+		}
+	}, [chosenOption, directory?.current])
+
+	useEffect(() => {
+		const onKeyDown = event => {
+			if (event.key === 'Escape' && !busy) onCancel()
+		}
+		document.addEventListener('keydown', onKeyDown)
+		return () => document.removeEventListener('keydown', onKeyDown)
+	}, [busy, onCancel])
+
+	const submit = event => {
+		event.preventDefault()
+		if (text.trim() === '') {
+			setLocalError(t('error.blank'))
+			return
+		}
+		let modelSelection
+		if (showModelSelector) {
+			const parsed = parseModelKey(selectedKey)
+			if (parsed === null || chosenOption === null) {
+				setLocalError(t('editor.modelUnavailable'))
+				return
+			}
+			modelSelection = {
+				provider: parsed.provider,
+				model: parsed.model,
+				...(selectedEffort !== '' ? { reasoningEffort: selectedEffort } : {}),
+			}
+		}
+		setLocalError(null)
+		onSubmit(text, modelSelection)
+	}
+
+	const titleKey = role === 'user' ? 'action.editUser' : 'action.editAssistant'
+	const messageError = localError ?? error
+
+	return (
+		<form
+			className="ct-inlineEditor"
+			data-role={role}
+			onSubmit={submit}
+			onKeyDown={event => {
+				if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !busy) {
+					submit(event)
+				}
+			}}
+		>
+			<div className="ct-editorHeader">
+				<span className="ct-editorTitle">{t(titleKey)}</span>
+				<span className="ct-editorHelp">{t('editor.help')}</span>
+			</div>
+			<textarea
+				className="ct-editorText"
+				aria-label={t(titleKey)}
+				value={text}
+				disabled={busy}
+				autoFocus
+				onChange={event => setText(event.target.value)}
+			/>
+			<div className="ct-editorFooter">
+				{showModelSelector && (
+					<div className="ct-editorSelectors">
+						<label className="ct-editorModel">
+							<span>{t('editor.model')}</span>
+							<select
+								className="ct-editorSelect"
+								value={selectedKey}
+								disabled={busy || directory?.status !== 'ready' || flatOptions.length === 0}
+								onChange={event => setSelectedKey(event.target.value)}
+							>
+								{(directory === null || directory.status === 'idle' || directory.status === 'loading') && (
+									<option value="">{t('editor.modelLoading')}</option>
+								)}
+								{directory?.status === 'error' && (
+									<option value="">{t('editor.modelError', { message: directory.error })}</option>
+								)}
+								{directory?.status === 'ready' && flatOptions.length === 0 && (
+									<option value="">{t('editor.modelUnavailable')}</option>
+								)}
+								{groups.map(group => (
+									<optgroup key={group.providerId} label={group.providerName}>
+										{group.models.map(item => {
+											const key = modelKey(item.provider, item.model)
+											return <option key={key} value={key}>{item.label}</option>
+										})}
+									</optgroup>
+								))}
+							</select>
+						</label>
+
+						{chosenOption !== null && chosenOption.efforts.length > 0 && (
+							<label className="ct-editorModel" data-field="effort">
+								<span>{t('editor.effort')}</span>
+								<select
+									className="ct-editorSelect"
+									value={selectedEffort}
+									disabled={busy}
+									onChange={event => setSelectedEffort(event.target.value)}
+								>
+									<option value="">{t('editor.effortDefault')}</option>
+									{chosenOption.efforts.map(effort => (
+										<option key={effort.id} value={effort.id}>{effort.name}</option>
+									))}
+								</select>
+							</label>
+						)}
+					</div>
+				)}
+
+				<div className="ct-editorActions">
+					<button type="button" className="ct-editorButton" disabled={busy} onClick={onCancel}>
+						{t('editor.cancel')}
+					</button>
+					<button
+						type="submit"
+						className="ct-editorButton"
+						data-primary="true"
+						disabled={busy || (showModelSelector && (directory?.status !== 'ready' || flatOptions.length === 0))}
+					>
+						{busy ? t('action.working') : t('editor.save')}
+					</button>
+				</div>
+			</div>
+			{messageError !== null && <p className="ct-error" role="alert">{messageError}</p>}
+		</form>
+	)
+}
+
+function useInlineEditorSeat(anchorRef, nodeKey, active) {
+	const [seat, setSeat] = useState(null)
+	useEffect(() => {
+		if (!active) {
+			setSeat(null)
+			return undefined
+		}
+		const root = anchorRef.current?.closest('[data-slot="conversation.chat.flow"]') ?? document
+		const row = findMessageEditSeat(root, nodeKey)
+		if (row === null) {
+			setSeat(null)
+			return undefined
+		}
+		row.setAttribute('data-ct-editing', 'true')
+		setSeat(row)
+		return () => { row.removeAttribute('data-ct-editing') }
+	}, [active, anchorRef, nodeKey])
+	return seat
+}
+
+function useUserActionPortal(anchorRef, nodeKey) {
+	const [seat, setSeat] = useState(null)
+	useEffect(() => {
+		if (nodeKey === undefined) {
+			setSeat(null)
+			return undefined
+		}
+		const root = anchorRef.current?.closest('[data-slot="conversation.chat.flow"]') ?? document
+		const sync = () => {
+			const next = findUserActionSeat(root, nodeKey)
+			setSeat(previous => (previous === next ? previous : next))
+		}
+		sync()
+		if (typeof MutationObserver !== 'function' || !(root instanceof Node)) return undefined
+		let frame
+		const observer = new MutationObserver(() => {
+			if (frame !== undefined) return
+			frame = requestAnimationFrame(() => {
+				frame = undefined
+				sync()
+			})
+		})
+		observer.observe(root, { childList: true, subtree: true })
+		return () => {
+			observer.disconnect()
+			if (frame !== undefined) cancelAnimationFrame(frame)
+		}
+	}, [anchorRef, nodeKey])
+	return seat
+}
+
+async function runBranchAction({ createBranch, openBranch, payload, setBusy, setError, onSuccess, t }) {
+	const controller = new AbortController()
+	setBusy(true)
+	setError(null)
+	try {
+		const result = await createBranch(payload, controller.signal)
+		if (!result?.ok || typeof result.value?.sessionId !== 'string') {
+			setError(t('error.branch', { message: resultError(result) }))
+			return
+		}
+		await openBranch(result.value.sessionId)
+		onSuccess?.()
+	} catch (cause) {
+		setError(t('error.branch', { message: cause instanceof Error ? cause.message : String(cause) }))
+	} finally {
+		setBusy(false)
+	}
+}
+
+export function selectTurnActions(owner) {
+	const turn = owner?.turn
+	return turn?.status === 'closed'
+		? { turn: turn.turn }
+		: null
+}
+
+function useNavigationSource(navStore, loadNavigation, sessionId, running) {
+	const fallbackStore = useMemo(() => {
+		if (navStore) return navStore
+		let snapshot = null
+		const listeners = new Set()
+		let ver = 0
+		return {
+			subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn) },
+			getVersion: () => ver,
+			getSessionSnapshot: () => snapshot,
+			async revalidate(id) {
+				if (typeof loadNavigation !== 'function') return { ok: true, value: { user: {}, assistant: {}, tree: null } }
+				const res = await loadNavigation(id)
+				if (res?.ok) {
+					snapshot = {
+						user: res.value?.user ?? {},
+						assistant: res.value?.assistant ?? {},
+						tree: res.value?.tree ?? null,
+						metadata: res.value?.metadata ?? { labels: {}, detached: {} },
+						version: ++ver,
+					}
+					for (const fn of listeners) fn()
+				}
+				return res
+			},
+		}
+	}, [navStore, loadNavigation])
+	return useSwrNavigation(fallbackStore, sessionId, running)
+}
+
+export function UserBranchActions({
+	matched,
+	turn: rawTurn,
+	sessionId,
+	useSession,
+	useChat,
+	createBranch,
+	navStore,
+	loadNavigation,
+	openBranch,
+	getModelDirectory,
+	t,
+}) {
+	const turn = matched?.turn
+		?? (typeof rawTurn === 'number' ? rawTurn : selectTurnActions({ turn: rawTurn })?.turn)
+	const anchorRef = useRef(null)
+	const [editing, setEditing] = useState(false)
+	const [busy, setBusy] = useState(false)
+	const [error, setError] = useState(null)
+
+	const running = useSession ? Boolean(useSession(snapshot => snapshot?.running)) : false
+	const userText = useChat ? useChat(chat => turnUserText({ chat }, turn)) : ''
+	const nodeKey = useChat ? useChat(chat => turnUserNodeKey({ chat }, turn)) : undefined
+
+	const navigation = useNavigationSource(navStore, loadNavigation, sessionId, running)
+	const branch = Number.isSafeInteger(turn) ? navigation.user?.[turn] : undefined
+	const actionSeat = useUserActionPortal(anchorRef, nodeKey)
+	const editorSeat = useInlineEditorSeat(anchorRef, nodeKey, editing)
+
+	if (!Number.isSafeInteger(turn) || (userText === '' && nodeKey === undefined)) return null
+
+	const submitEdit = (editedText, modelSelection) => runBranchAction({
+		createBranch,
+		openBranch,
+		payload: { sessionId, action: 'edit-user', turn, text: editedText, modelSelection },
+		setBusy,
+		setError,
+		onSuccess: () => setEditing(false),
+		t,
+	})
+
+	const controls = (
+		<>
+			<BranchCounter
+				branch={branch}
+				disabled={running || busy}
+				openBranch={openBranch}
+				onError={setError}
+				t={t}
+			/>
+			{userText !== '' && (
+				<button
+					type="button"
+					className="ct-inlineButton"
+					disabled={running || busy}
+					aria-label={t('action.editUser')}
+					title={t('action.editUser')}
+					onClick={() => { setError(null); setEditing(true) }}
+				>
+					<Icon kind="edit" />
+				</button>
+			)}
+			{busy && <span className="ct-inlineStatus" role="status">{t('action.working')}</span>}
+			{!editing && error !== null && <span className="ct-inlineError" role="alert">{error}</span>}
+		</>
+	)
+
+	const editor = editing && (
+		<InlineMessageEditor
+			sessionId={sessionId}
+			role="user"
+			initialText={userText}
+			showModelSelector={true}
+			busy={busy}
+			error={error}
+			getModelDirectory={getModelDirectory}
+			onCancel={() => { if (!busy) { setEditing(false); setError(null) } }}
+			onSubmit={submitEdit}
+			t={t}
+		/>
+	)
+
+	return (
+		<>
+			<span ref={anchorRef} hidden />
+			{actionSeat !== null
+				? createPortal(controls, actionSeat)
+				: <div className="ct-actions">{controls}</div>}
+			{editing && (editorSeat !== null ? createPortal(editor, editorSeat) : editor)}
+		</>
+	)
 }
 
 export function InterruptedUserBranchActions({ node, useSession, ...props }) {
-  const running = useSession(snapshot => snapshot.running)
-  if (running) return null
-  return <UserBranchActions matched={{ turn: node.data.turn }} useSession={useSession} {...props} />
+	const running = useSession ? Boolean(useSession(snapshot => snapshot?.running)) : false
+	if (running) return null
+	return <UserBranchActions matched={{ turn: node?.data?.turn }} useSession={useSession} {...props} />
 }
 
-export function AssistantBranchActions({ messageId, sessionId, useSession, useChat, createBranch, loadNavigation, openBranch, getModelDirectory, t }) {
-  const turn = useChat(chat => assistantMessageTurn({ chat }, messageId))
-  const assistantNodeKey = useChat(chat => assistantMessageNodeKey({ chat }, messageId))
-  const userText = useChat(chat => turnUserText({ chat }, turn))
-  const assistantText = useChat(chat => turnAssistantText({ chat }, turn))
-  const running = useSession(snapshot => snapshot.running)
-  const navigation = useBranchNavigation(loadNavigation, sessionId, turn, 'assistant', running)
-  const [editorSeat, setEditorSeat] = useState(null)
-  const [editing, setEditing] = useState(false)
-  const mutation = useBranchMutation({ sessionId, turn, createBranch, openBranch, t })
-  useEffect(() => {
-    if (typeof document === 'undefined') return
-    setEditorSeat(findMessageEditSeat(document, assistantNodeKey))
-  }, [assistantNodeKey])
-  useEffect(() => {
-    if (!editing || editorSeat === null) return
-    editorSeat.setAttribute('data-ct-editing', 'true')
-    return () => { editorSeat.removeAttribute('data-ct-editing') }
-  }, [editing, editorSeat])
+export function AssistantBranchActions({
+	sessionId,
+	messageId,
+	useSession,
+	useChat,
+	createBranch,
+	navStore,
+	loadNavigation,
+	openBranch,
+	getModelDirectory,
+	t,
+}) {
+	const anchorRef = useRef(null)
+	const turn = useChat ? useChat(chat => assistantMessageTurn({ chat }, messageId)) : undefined
+	const assistantNodeKey = useChat ? useChat(chat => assistantMessageNodeKey({ chat }, messageId)) : undefined
+	const hasUser = useChat ? useChat(chat => turnUserNodeKey({ chat }, turn) !== undefined || turnUserText({ chat }, turn) !== '') : false
+	const assistantText = useChat ? useChat(chat => turnAssistantText({ chat }, turn)) : ''
+	const running = useSession ? Boolean(useSession(snapshot => snapshot?.running)) : false
 
-  return (
-    <>
-      <EditButton
-        kind="regenerate"
-        label={t('action.regenerate')}
-        disabled={mutation.busy || userText === '' || !Number.isSafeInteger(turn)}
-        onClick={() => { void mutation.run('regenerate') }}
-      />
-      <EditButton
-        label={t('action.editAssistant')}
-        disabled={mutation.busy || assistantText === '' || !Number.isSafeInteger(turn)}
-        onClick={() => {
-          mutation.setError(null)
-          setEditing(true)
-        }}
-      />
-      <BranchNavigator navigation={navigation} openBranch={openBranch} t={t} />
-      {mutation.busy && <span className="ct-inlineStatus" role="status">{t('action.working')}</span>}
-      {mutation.error !== null && !editing && (
-        <span className="ct-inlineError" role="alert" title={mutation.error}>{mutation.error}</span>
-      )}
-      {editing && editorSeat !== null && createPortal((
-        <InlineEditor
-          action="edit-assistant"
-          initialText={assistantText}
-          busy={mutation.busy}
-          error={mutation.error}
-          directory={getModelDirectory(sessionId)}
-          onCancel={() => { setEditing(false); mutation.setError(null) }}
-          onSubmit={(text, modelSelection) => {
-            void mutation.run('edit-assistant', text, modelSelection, () => { setEditing(false) })
-          }}
-          t={t}
-        />
-      ), editorSeat)}
-    </>
-  )
+	const [editing, setEditing] = useState(false)
+	const [busy, setBusy] = useState(false)
+	const [error, setError] = useState(null)
+
+	const navigation = useNavigationSource(navStore, loadNavigation, sessionId, running)
+	const editorSeat = useInlineEditorSeat(anchorRef, assistantNodeKey, editing)
+
+	if (!Number.isSafeInteger(turn)) return null
+	const branch = navigation.assistant?.[turn]
+
+	const regenerate = modelSelection => runBranchAction({
+		createBranch,
+		openBranch,
+		payload: {
+			sessionId,
+			action: 'regenerate',
+			turn,
+			...(modelSelection === undefined ? {} : { modelSelection }),
+		},
+		setBusy,
+		setError,
+		t,
+	})
+
+	const submitEdit = editedText => runBranchAction({
+		createBranch,
+		openBranch,
+		payload: { sessionId, action: 'edit-assistant', turn, text: editedText },
+		setBusy,
+		setError,
+		onSuccess: () => setEditing(false),
+		t,
+	})
+
+	const editor = editing && (
+		<InlineMessageEditor
+			sessionId={sessionId}
+			role="assistant"
+			initialText={assistantText}
+			showModelSelector={false}
+			busy={busy}
+			error={error}
+			getModelDirectory={getModelDirectory}
+			onCancel={() => { if (!busy) { setEditing(false); setError(null) } }}
+			onSubmit={submitEdit}
+			t={t}
+		/>
+	)
+
+	return (
+		<>
+			<span ref={anchorRef} hidden />
+			<BranchCounter
+				branch={branch}
+				disabled={running || busy}
+				openBranch={openBranch}
+				onError={setError}
+				t={t}
+			/>
+			{hasUser && (
+				<RegenerateSplitControl
+					sessionId={sessionId}
+					disabled={running || busy}
+					getModelDirectory={getModelDirectory}
+					onRegenerate={modelSelection => { void regenerate(modelSelection) }}
+					t={t}
+				/>
+			)}
+			{assistantText !== '' && (
+				<button
+					type="button"
+					className="ct-inlineButton"
+					disabled={running || busy}
+					aria-label={t('action.editAssistant')}
+					title={t('action.editAssistant')}
+					onClick={() => { setError(null); setEditing(true) }}
+				>
+					<Icon kind="edit" />
+				</button>
+			)}
+			{busy && <span className="ct-inlineStatus" role="status">{t('action.working')}</span>}
+			{!editing && error !== null && <span className="ct-inlineError" role="alert">{error}</span>}
+			{editing && (editorSeat !== null ? createPortal(editor, editorSeat) : editor)}
+		</>
+	)
 }
 
-function ChatNavigationGuard({ enterChat, ...props }) {
-  useEffect(() => { enterChat() }, [enterChat])
-  return <PendingInputControls {...props} />
+export function ConversationTreeView({
+	sessionId,
+	useSession,
+	navStore,
+	loadNavigation,
+	openTurnFromCanvas,
+	openSession,
+	renameBranch,
+	toggleDetachBranch,
+	t,
+}) {
+	const running = useSession ? Boolean(useSession(snapshot => snapshot?.running)) : false
+	const { status, tree, error } = useNavigationSource(navStore, loadNavigation, sessionId, running)
+	const handleOpenTurn = openTurnFromCanvas ?? ((targetId) => openSession?.(targetId))
+	return (
+		<ConversationTreeCanvas
+			sessionId={sessionId}
+			tree={tree}
+			status={status}
+			error={error}
+			onOpenTurn={handleOpenTurn}
+			onRenameBranch={renameBranch ?? (async () => {})}
+			onToggleDetach={toggleDetachBranch ?? (async () => {})}
+			t={t}
+		/>
+	)
 }
 
-function sameIds(left, right) {
-  return left.length === right.length && left.every((id, index) => id === right[index])
+function highlightTurnRow(turn) {
+	if (typeof document === 'undefined' || !Number.isSafeInteger(turn)) return false
+	const target = document.querySelector(`[data-chat-turn="${String(turn)}"]`)
+	if (!target) return false
+	target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+	target.setAttribute('data-ct-highlight', 'true')
+	setTimeout(() => { target.removeAttribute('data-ct-highlight') }, 900)
+	return true
 }
 
-function installLogicalConversationProjection(ctx) {
-  const list = ctx.workspaces.list
-  const read = list.getSnapshot
-  const subscribe = list.subscribe
-  const branchOwnership = new Map()
-  const requested = new Set()
-  const listeners = new Set()
-  const controller = new AbortController()
-  let ownershipVersion = 0
-  let previousVersion = -1
-  let previousWorkspace
-  let previousSessions
-  let projected
-  const project = () => {
-    const workspace = read.call(list)
-    const sessions = ctx.sessions.list.getSnapshot()
-    if (workspace === previousWorkspace && sessions === previousSessions && ownershipVersion === previousVersion) return projected
-    const archivedSessionIds = logicalConversationArchiveIds(sessions, workspace.archivedSessionIds ?? [], branchOwnership)
-    projected = sameIds(archivedSessionIds, workspace.archivedSessionIds ?? [])
-      ? workspace : { ...workspace, archivedSessionIds }
-    previousWorkspace = workspace
-    previousSessions = sessions
-    previousVersion = ownershipVersion
-    return projected
-  }
-  const observe = listener => {
-    const disposeWorkspaces = subscribe.call(list, listener)
-    const disposeSessions = ctx.sessions.list.subscribe(listener)
-    listeners.add(listener)
-    return () => { disposeWorkspaces(); disposeSessions(); listeners.delete(listener) }
-  }
-  const resolveOwnership = () => {
-    const sessions = ctx.sessions.list.getSnapshot()
-    const missing = sessions.ids.filter(id => {
-      const row = sessions.byId[id]
-      return row?.parentId !== undefined && row.origin !== 'subagent'
-        && row.projectionValues?.[NS] === undefined && !requested.has(id)
-    })
-    for (let offset = 0; offset < missing.length; offset += 64) {
-      const sessionIds = missing.slice(offset, offset + 64)
-      for (const id of sessionIds) requested.add(id)
-      void ctx.connection.rpc.call('/dsh-conversation-tree', 'provenance', { sessionIds }, controller.signal)
-        .then(result => {
-          if (controller.signal.aborted) return
-          if (!result?.ok) throw new Error(resultError(result))
-          for (const id of sessionIds) {
-            if (typeof result.value?.[id] === 'boolean') branchOwnership.set(id, result.value[id])
-            else requested.delete(id)
-          }
-          ownershipVersion++
-          for (const listener of listeners) listener()
-        })
-        .catch(error => {
-          for (const id of sessionIds) requested.delete(id)
-          if (!controller.signal.aborted) console.warn('dsh-conversation-tree: branch provenance unavailable', error)
-        })
-    }
-  }
-  // Project the read face; the Controller's Host-authoritative model stays intact.
-  list.getSnapshot = project
-  list.subscribe = observe
-  const stopOwnership = ctx.sessions.list.subscribe(resolveOwnership)
-  resolveOwnership()
-  return () => {
-    controller.abort()
-    stopOwnership()
-    listeners.clear()
-    if (list.getSnapshot === project) list.getSnapshot = read
-    if (list.subscribe === observe) list.subscribe = subscribe
-  }
+function ChatNavigationGuard({ sessionId, enterChat, consumePendingScroll }) {
+	useEffect(() => {
+		enterChat()
+		const turn = consumePendingScroll(sessionId)
+		if (turn === null) return undefined
+		if (highlightTurnRow(turn)) return undefined
+		let attempts = 0
+		const timer = setInterval(() => {
+			attempts++
+			if (highlightTurnRow(turn) || attempts >= 12) clearInterval(timer)
+		}, 80)
+		return () => clearInterval(timer)
+	}, [consumePendingScroll, enterChat, sessionId])
+	return null
+}
+
+/**
+ * Decorate `sidebar.workspaces` in place so plugin branches fold into one row per
+ * conversation family without touching host `archivedSessionIds`, composing cleanly
+ * with `dsh-ui-enhancements` and supporting projectless sessions.
+ */
+function installSidebarFamilyMerger(ctx, metadataSignal) {
+	const slots = ctx.slots
+	if (typeof slots?.inject !== 'function' || typeof slots?.entries !== 'function') return () => {}
+
+	const controller = new AbortController()
+	const branchOwnership = new Map()
+	const requested = new Set()
+	const rememberedTargets = new Map()
+	const metaListeners = new Set()
+	let detachedMap = {}
+	let labelsMap = {}
+	let ownershipVersion = 0
+
+	const bump = () => {
+		ownershipVersion++
+		for (const listener of metaListeners) listener()
+	}
+
+	const stopMetaSync = metadataSignal.subscribe(nextMeta => {
+		const nextDetached = nextMeta?.detached ?? {}
+		const nextLabels = nextMeta?.labels ?? {}
+		if (JSON.stringify(nextDetached) !== JSON.stringify(detachedMap)
+			|| JSON.stringify(nextLabels) !== JSON.stringify(labelsMap)) {
+			detachedMap = nextDetached
+			labelsMap = nextLabels
+			bump()
+		}
+	})
+
+	const resolveOwnership = () => {
+		const sessions = ctx.sessions?.list?.getSnapshot?.()
+		if (!sessions) return
+		const current = activeMainSessionId(sessions)
+		if (current !== undefined) {
+			const { rootId } = familyHintIds(sessions, current)
+			rememberedTargets.set(rootId, current)
+		}
+
+		const missing = (sessions.ids ?? []).filter(id => {
+			const row = sessions.byId?.[id]
+			return row?.parentId !== undefined
+				&& row.origin !== 'subagent'
+				&& row.projectionValues?.[branchProjectionKey] === undefined
+				&& !requested.has(id)
+		})
+
+		for (let offset = 0; offset < missing.length; offset += 64) {
+			const sessionIds = missing.slice(offset, offset + 64)
+			for (const id of sessionIds) requested.add(id)
+			void ctx.connection.rpc.call('/dsh-conversation-tree', 'provenance', { sessionIds }, controller.signal)
+				.then(result => {
+					if (controller.signal.aborted || !result?.ok) {
+						for (const id of sessionIds) requested.delete(id)
+						return
+					}
+					for (const id of sessionIds) {
+						if (typeof result.value?.[id] === 'boolean') branchOwnership.set(id, result.value[id])
+						else requested.delete(id)
+					}
+					if (result.value?.__metadata?.detached) {
+						detachedMap = result.value.__metadata.detached
+					}
+					if (result.value?.__metadata?.labels) {
+						labelsMap = result.value.__metadata.labels
+					}
+					bump()
+				})
+				.catch(() => {
+					for (const id of sessionIds) requested.delete(id)
+				})
+		}
+	}
+
+	const stopSessionsWatch = ctx.sessions?.list?.subscribe?.(resolveOwnership) ?? (() => {})
+	resolveOwnership()
+
+	const disposeSlot = slots.inject('sidebar.workspaces', () => {
+		const entry = slots.entries('sidebar.workspaces').find(item => item.options?.registrant?.startsWith('@deepseek-ai/'))
+			?? slots.entries('sidebar.workspaces')[0]
+		if (!entry || typeof entry.component !== 'function') return () => {}
+
+		const Original = entry.component
+		function ConversationTreeSidebar(props) {
+			const subscribeMeta = useCallback(listener => {
+				metaListeners.add(listener)
+				return () => { metaListeners.delete(listener) }
+			}, [])
+			const metaVer = useSyncExternalStore(subscribeMeta, () => ownershipVersion, () => ownershipVersion)
+
+			const rawList = props.useSessions(state => state)
+			const rawWorkspaces = props.useWorkspaces(state => state)
+			const rawStatuses = typeof props.useSessionStatus === 'function'
+				? props.useSessionStatus(s => s)
+				: null
+
+			const projected = useMemo(() => {
+				void metaVer
+				return projectSidebarFamilies(
+					rawList,
+					rawWorkspaces?.archivedSessionIds ?? [],
+					branchOwnership,
+					detachedMap,
+					rememberedTargets,
+					labelsMap,
+				)
+			}, [rawList, rawWorkspaces?.archivedSessionIds, metaVer])
+
+			const projectedWorkspaces = useMemo(() => {
+				if (projected.hiddenIds.size === 0 || !Array.isArray(rawWorkspaces?.items)) {
+					return rawWorkspaces
+				}
+				let changed = false
+				const filteredItems = rawWorkspaces.items.map(workspace => {
+					if (!Array.isArray(workspace.sessionIds)
+						|| !workspace.sessionIds.some(id => projected.hiddenIds.has(id))) {
+						return workspace
+					}
+					changed = true
+					return {
+						...workspace,
+						sessionIds: workspace.sessionIds.filter(id => !projected.hiddenIds.has(id)),
+					}
+				})
+				return changed ? { ...rawWorkspaces, items: filteredItems } : rawWorkspaces
+			}, [rawWorkspaces, projected.hiddenIds])
+
+			const mergedStatuses = useMemo(() => {
+				if (typeof rawStatuses?.get !== 'function' || projected.hiddenIds.size === 0) return rawStatuses
+				const next = new Map(rawStatuses)
+				for (const [rep, pool] of projected.familyMembersByRep) {
+					if (pool.length < 2) continue
+					const running = pool.some(id => (rawStatuses.get(id)?.running ?? rawList.byId?.[id]?.running) === true)
+					const completionUnread = pool.some(id => rawStatuses.get(id)?.completionUnread === true)
+					const pendingInteraction = pool
+						.map(id => rawStatuses.get(id)?.pendingInteraction)
+						.find(item => item !== undefined)
+					next.set(rep, {
+						...(rawStatuses.get(rep) ?? {}),
+						running,
+						completionUnread,
+						...(pendingInteraction !== undefined ? { pendingInteraction } : {}),
+					})
+				}
+				return next
+			}, [rawStatuses, rawList.byId, projected.hiddenIds, projected.familyMembersByRep])
+
+			const useProjectedSessions = useCallback(
+				selector => selector(projected.list),
+				[projected.list],
+			)
+
+			const useProjectedWorkspaces = useCallback(
+				selector => selector(projectedWorkspaces),
+				[projectedWorkspaces],
+			)
+
+			const useProjectedStatus = useCallback(
+				selector => (typeof props.useSessionStatus === 'function' ? selector(mergedStatuses) : undefined),
+				[props.useSessionStatus, mergedStatuses],
+			)
+
+			const openMerged = useCallback(sessionId => {
+				const pool = projected.familyMembersByRep.get(sessionId)
+				if (!pool || pool.length < 2) {
+					props.open(sessionId)
+					return
+				}
+				const hasMap = typeof rawStatuses?.get === 'function'
+				const withPending = hasMap
+					? pool.find(id => rawStatuses.get(id)?.pendingInteraction !== undefined)
+					: undefined
+				const withUnread = hasMap
+					? pool.find(id => rawStatuses.get(id)?.completionUnread === true)
+					: undefined
+				const target = withPending ?? withUnread ?? projected.openTargetByRep.get(sessionId) ?? sessionId
+				rememberedTargets.set(sessionId, target)
+				props.open(target)
+			}, [props, projected.familyMembersByRep, projected.openTargetByRep, rawStatuses])
+
+			return (
+				<Original
+					{...props}
+					useSessions={useProjectedSessions}
+					useWorkspaces={useProjectedWorkspaces}
+					{...(typeof props.useSessionStatus === 'function' ? { useSessionStatus: useProjectedStatus } : {})}
+					open={openMerged}
+				/>
+			)
+		}
+
+		entry.component = ConversationTreeSidebar
+		let refreshDispose
+		const usedPriorities = new Set(slots.entries('sidebar.workspaces').map(item => item.options?.priority))
+		let refreshPriority = Number.MAX_SAFE_INTEGER - 1
+		while (usedPriorities.has(refreshPriority)) refreshPriority--
+		try {
+			refreshDispose = slots.register(
+				{ name: 'sidebar.workspaces', priority: refreshPriority, id: `${NS}#refresh-sidebar.workspaces` },
+				() => null,
+			)
+		} catch (error) {
+			entry.component = Original
+			throw error
+		}
+		return () => {
+			if (entry.component === ConversationTreeSidebar) entry.component = Original
+			refreshDispose?.()
+		}
+	})
+
+	return () => {
+		controller.abort()
+		stopMetaSync()
+		stopSessionsWatch()
+		metaListeners.clear()
+		disposeSlot?.()
+	}
 }
 
 function plainModelSelection(selection) {
-  if (typeof selection?.provider !== 'string' || selection.provider === ''
-    || typeof selection?.model !== 'string' || selection.model === '') {
-    throw new Error('the current session has no valid model selection')
-  }
-  return {
-    provider: selection.provider,
-    model: selection.model,
-    ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort }),
-  }
+	if (typeof selection?.provider !== 'string' || selection.provider === ''
+		|| typeof selection?.model !== 'string' || selection.model === '') {
+		throw new Error('the current session has no valid model selection')
+	}
+	return {
+		provider: selection.provider,
+		model: selection.model,
+		...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort }),
+	}
 }
 
 async function currentModelSelection(ctx, sessionId) {
-  const directory = ctx.modelDirectories.directoryFor(sessionId)
-  const current = directory.store.getSnapshot().current
-  return plainModelSelection(current ?? (await directory.load()).current)
+	const directory = ctx.modelDirectories.directoryFor(sessionId)
+	const current = directory.store.getSnapshot().current
+	return plainModelSelection(current ?? (await directory.load()).current)
 }
 
 export const inject = [
-  'slots', 'sessions', 'workspaces', 'locale', 'connection', 'uiConversation', 'modelDirectories',
+	'slots',
+	'sessions',
+	'workspaces',
+	'uiWorkspace',
+	'locale',
+	'connection',
+	'uiConversation',
+	'modelDirectories',
 ]
 
 export function apply(ctx) {
-  const t = ctx.locale.bind(NS)
-  const navigationCache = new Map()
-  let pendingChatSession = null
-  ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-conversation-tree: dictionaries')
-  ctx.effect(() => installLogicalConversationProjection(ctx), 'dsh-conversation-tree: logical conversations')
-  ctx.uiConversation.events.register(interruptedTurnActionsDefinition)
-  const openBranch = async sessionId => {
-    if (ctx.sessions.list.getSnapshot().byId[sessionId] === undefined) await ctx.sessions.refresh()
-    if (ctx.sessions.list.getSnapshot().byId[sessionId] === undefined) {
-      throw new Error(`new branch "${sessionId}" is not available in the session list`)
-    }
-    pendingChatSession = sessionId
-    ctx.sessions.open(sessionId)
-  }
-  const createBranch = async (payload, signal) => {
-    const modelSelection = payload.modelSelection === undefined
-      ? await currentModelSelection(ctx, payload.sessionId)
-      : plainModelSelection(payload.modelSelection)
-    const result = await ctx.connection.rpc.call(
-      '/dsh-conversation-tree',
-      'branch',
-      { ...payload, modelSelection },
-      signal,
-    )
-    if (result?.ok) navigationCache.clear()
-    return result
-  }
-  const loadNavigation = sessionId => {
-    const cached = navigationCache.get(sessionId)
-    if (cached !== undefined) return cached
-    const request = ctx.connection.rpc.call('/dsh-conversation-tree', 'navigation', { sessionId })
-      .finally(() => {
-        if (navigationCache.get(sessionId) === request) navigationCache.delete(sessionId)
-      })
-    navigationCache.set(sessionId, request)
-    return request
-  }
-  const injectBranch = () => ({
-    createBranch,
-    loadNavigation,
-    openBranch,
-    getModelDirectory: sessionId => ctx.modelDirectories.directoryFor(sessionId),
-  })
-  ctx.slots.inject('conversation.view', () => ctx.slots.register({
-    name: 'conversation.view',
-    id: 'branches',
-    order: 20,
-    locale: NS,
-    label: () => t('view.tree'),
-    inject: () => ({ loadNavigation, openSession: sessionId => { ctx.sessions.open(sessionId) } }),
-  }, ConversationTreeView))
-  ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({
-    name: 'conversation.chat.turnTail',
-    locale: NS,
-    select: selectTurnActions,
-    inject: injectBranch,
-  }, UserBranchActions))
-  ctx.slots.inject('conversation.chat.assistant-actions', () => ctx.slots.register({
-    name: 'conversation.chat.assistant-actions',
-    id: 'branch-actions',
-    order: 20,
-    locale: NS,
-    inject: injectBranch,
-  }, AssistantBranchActions))
-  ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
-    name: 'conversation.chat.node',
-    key: interruptedTurnActionsDefinition.kind,
-    locale: NS,
-    inject: injectBranch,
-  }, InterruptedUserBranchActions))
-  ctx.slots.inject('conversation.session.header.actions', () => {
-    const store = ctx.slots.entries('conversation.session').find(entry => entry.store !== undefined)?.store
-    if (store === undefined) throw new Error('dsh-conversation-tree could not find the conversation session store')
-    return ctx.slots.register({
-      name: 'conversation.session.header.actions',
-      id: 'branch-chat-navigation',
-      locale: NS,
-      store,
-      inject: (sessionId, actions) => ({
-        getPendingSnapshot: () => {
-          const scope = ctx.sessions.scope(sessionId)
-          return scope === undefined ? undefined : ctx.sessions.sessionOf(scope)?.getSnapshot()
-        },
-        updatePendingInput: payload => ctx.connection.rpc.call('/dsh-conversation-tree', 'pending-input', payload),
-        enterChat: () => {
-          if (pendingChatSession !== sessionId) return
-          pendingChatSession = null
-          actions.setView('chat')
-        },
-      }),
-    }, ChatNavigationGuard)
-  })
+	const t = ctx.locale.bind(NS)
+	let pendingChatSession = null
+	let pendingScroll = null
+	let conversationActionsRef = null
+
+	const metadataListeners = new Set()
+	const metadataSignal = {
+		publish(meta) {
+			if (!meta) return
+			for (const fn of metadataListeners) fn(meta)
+		},
+		subscribe(fn) {
+			metadataListeners.add(fn)
+			return () => { metadataListeners.delete(fn) }
+		},
+	}
+
+	const navStore = createFamilyStore(ctx, meta => metadataSignal.publish(meta))
+
+	ctx.effect(() => installStyles(), 'dsh-conversation-tree: styles')
+	ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-conversation-tree: dictionaries')
+	ctx.effect(() => installSidebarFamilyMerger(ctx, metadataSignal), 'dsh-conversation-tree: sidebar families')
+	ctx.uiConversation.events.register(interruptedTurnActionsDefinition)
+
+	const openBranch = async sessionId => {
+		if (ctx.sessions.list.getSnapshot().byId[sessionId] === undefined) await ctx.sessions.refresh()
+		if (ctx.sessions.list.getSnapshot().byId[sessionId] === undefined) {
+			throw new Error(`branch "${sessionId}" is not available in the session list`)
+		}
+		pendingChatSession = sessionId
+		if (typeof ctx.uiWorkspace?.openSession === 'function') {
+			await ctx.uiWorkspace.openSession(sessionId)
+		} else if (typeof ctx.sessions?.open === 'function') {
+			await ctx.sessions.open(sessionId)
+		} else {
+			throw new Error('uiWorkspace.openSession is not available')
+		}
+	}
+
+	const openTurnFromCanvas = async (targetSessionId, turn) => {
+		const activeId = activeMainSessionId(ctx.sessions.list.getSnapshot())
+		pendingScroll = { sessionId: targetSessionId, turn }
+		if (targetSessionId === activeId) {
+			conversationActionsRef?.setView?.('chat')
+			setTimeout(() => {
+				if (pendingScroll?.sessionId === targetSessionId) {
+					const targetTurn = pendingScroll.turn
+					pendingScroll = null
+					highlightTurnRow(targetTurn)
+				}
+			}, 30)
+			return
+		}
+		await openBranch(targetSessionId)
+	}
+
+	const createBranch = async (payload, signal) => {
+		let modelSelection
+		if (payload.modelSelection !== undefined) {
+			modelSelection = plainModelSelection(payload.modelSelection)
+		} else {
+			try {
+				modelSelection = await currentModelSelection(ctx, payload.sessionId)
+			} catch {
+				modelSelection = undefined
+			}
+		}
+		const result = await ctx.connection.rpc.call(
+			'/dsh-conversation-tree',
+			'branch',
+			{
+				...payload,
+				...(modelSelection === undefined ? {} : { modelSelection }),
+			},
+			signal,
+		)
+		if (result?.ok && typeof result.value?.sessionId === 'string') {
+			await navStore.revalidate(result.value.sessionId, true)
+		}
+		return result
+	}
+
+	const renameBranch = async (targetSessionId, label) => {
+		const result = await ctx.connection.rpc.call('/dsh-conversation-tree', 'metadata', {
+			action: 'rename',
+			sessionId: targetSessionId,
+			label,
+		})
+		if (!result?.ok) throw new Error(resultError(result))
+		metadataSignal.publish(result.value?.metadata)
+		await navStore.revalidate(targetSessionId, true)
+	}
+
+	const toggleDetachBranch = async (targetSessionId, detached) => {
+		const result = await ctx.connection.rpc.call('/dsh-conversation-tree', 'metadata', {
+			action: 'detach',
+			sessionId: targetSessionId,
+			detached,
+		})
+		if (!result?.ok) throw new Error(resultError(result))
+		metadataSignal.publish(result.value?.metadata)
+		await navStore.revalidate(targetSessionId, true)
+	}
+
+	const injectBranch = () => ({
+		createBranch,
+		navStore,
+		openBranch,
+		getModelDirectory: sessionId => ctx.modelDirectories.directoryFor(sessionId),
+	})
+
+	ctx.slots.inject('conversation.view', () => ctx.slots.register({
+		name: 'conversation.view',
+		id: 'branches',
+		order: 20,
+		locale: NS,
+		label: () => t('view.tree'),
+		inject: () => ({
+			navStore,
+			openTurnFromCanvas,
+			renameBranch,
+			toggleDetachBranch,
+		}),
+	}, ConversationTreeView))
+
+	ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({
+		name: 'conversation.chat.turnTail',
+		id: 'user-branch-actions',
+		order: 20,
+		locale: NS,
+		select: selectTurnActions,
+		inject: injectBranch,
+	}, UserBranchActions))
+
+	ctx.slots.inject('conversation.chat.assistant-actions', () => ctx.slots.register({
+		name: 'conversation.chat.assistant-actions',
+		id: 'branch-actions',
+		order: 20,
+		locale: NS,
+		inject: injectBranch,
+	}, AssistantBranchActions))
+
+	ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
+		name: 'conversation.chat.node',
+		key: interruptedTurnActionsDefinition.kind,
+		locale: NS,
+		inject: injectBranch,
+	}, InterruptedUserBranchActions))
+
+	ctx.slots.inject('conversation.session.header.actions', () => {
+		const store = ctx.slots.entries('conversation.session').find(entry => entry.store !== undefined)?.store
+		if (store === undefined) throw new Error('dsh-conversation-tree could not find the conversation session store')
+		return ctx.slots.register({
+			name: 'conversation.session.header.actions',
+			id: 'branch-chat-navigation',
+			locale: NS,
+			store,
+			inject: (_sessionId, actions) => {
+				conversationActionsRef = actions
+				return {
+					enterChat: () => {
+						if (pendingChatSession !== _sessionId) return
+						pendingChatSession = null
+						actions.setView('chat')
+					},
+					consumePendingScroll: currentId => {
+						if (pendingScroll?.sessionId !== currentId) return null
+						const turn = pendingScroll.turn
+						pendingScroll = null
+						return turn
+					},
+				}
+			},
+		}, ChatNavigationGuard)
+	})
 }

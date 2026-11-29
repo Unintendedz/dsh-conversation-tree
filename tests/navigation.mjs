@@ -3,152 +3,180 @@ import test from 'node:test'
 
 import { buildBranchNavigation, inferBranchDescriptor } from '../lib/navigation.js'
 
-function firstTurn(answer = 'Original answer') {
-  return [
-    { type: 'turn/start', seq: 0, time: 1, data: { turn: 1 } },
-    { type: 'step/start', seq: 1, time: 2, data: { turn: 1, step: 1 } },
-    {
-      type: 'user/message', seq: 2, time: 3, surfaceOp: 'append',
-      data: { role: 'user', content: [{ type: 'text', text: 'Original question' }] },
-    },
-    {
-      type: 'assistant/message', seq: 3, time: 4, surfaceOp: 'append', sourceEventSeqs: [],
-      data: { turn: 1, step: 1, message: {
-        id: 'a1', role: 'assistant', source: { kind: 'model' },
-        content: [{ type: 'text', text: answer }],
-      } },
-    },
-    { type: 'step/end', seq: 4, time: 5, data: { turn: 1, step: 1 } },
-    { type: 'turn/end', seq: 5, time: 6, data: { turn: 1, reason: { kind: 'completed' } } },
-  ]
+function completedTurn(turn, userText, assistantText, seq, model = 'deepseek-chat') {
+	return [
+		{ type: 'turn/start', seq, time: seq + 1, data: { turn } },
+		{ type: 'step/start', seq: seq + 1, time: seq + 2, data: { turn, step: 1 } },
+		{
+			type: 'user/message', seq: seq + 2, time: seq + 3, surfaceOp: 'append',
+			data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: userText }] },
+		},
+		{
+			type: 'assistant/message', seq: seq + 3, time: seq + 4, surfaceOp: 'append',
+			data: {
+				turn, step: 1,
+				message: {
+					id: `a${String(turn)}`, role: 'assistant',
+					source: { kind: 'model', provider: 'deepseek', model },
+					content: [{ type: 'text', text: assistantText }],
+				},
+			},
+		},
+		{ type: 'step/end', seq: seq + 4, time: seq + 5, data: { turn, step: 1 } },
+		{ type: 'turn/end', seq: seq + 5, time: seq + 6, data: { turn, reason: { kind: 'completed' } } },
+	]
 }
 
-function completedTurn(turn, userText, assistantText, seq) {
-  return [
-    { type: 'turn/start', seq, time: seq + 1, data: { turn } },
-    { type: 'step/start', seq: seq + 1, time: seq + 2, data: { turn, step: 1 } },
-    {
-      type: 'user/message', seq: seq + 2, time: seq + 3, surfaceOp: 'append',
-      data: { role: 'user', content: [{ type: 'text', text: userText }] },
-    },
-    {
-      type: 'assistant/message', seq: seq + 3, time: seq + 4, surfaceOp: 'append', sourceEventSeqs: [],
-      data: { turn, step: 1, message: {
-        id: `a${String(turn)}`, role: 'assistant', source: { kind: 'model' },
-        content: [{ type: 'text', text: assistantText }],
-      } },
-    },
-    { type: 'step/end', seq: seq + 4, time: seq + 5, data: { turn, step: 1 } },
-    { type: 'turn/end', seq: seq + 5, time: seq + 6, data: { turn, reason: { kind: 'completed' } } },
-  ]
+function v2Branch(id, parentId, seedEvents, inheritedEventCount, tailEvents, marker, createdAt) {
+	const events = [
+		...seedEvents,
+		{ type: 'session/end-seed', seq: inheritedEventCount, time: createdAt, data: { inherited: true } },
+	]
+	let seq = inheritedEventCount + 1
+	for (const ev of tailEvents) events.push({ ...ev, seq: seq++ })
+	events.push({
+		type: 'dsh-conversation-tree/branch',
+		seq: seq++,
+		time: createdAt,
+		ignorable: true,
+		data: { version: 2, sessionId: id, parentId, ...marker },
+	})
+	return {
+		header: { id, parentSession: parentId, isSeeded: true, createdAt },
+		inheritedEventCount,
+		events,
+	}
 }
 
-function generated(id, text, createdAt) {
-  return {
-    header: { id, parentSession: 'root', seedLength: 0, createdAt },
-    events: [
-      { type: 'session/end-seed', seq: 0, time: 7, data: {} },
-      { type: 'turn/start', seq: 1, time: 8, data: { turn: 1 } },
-      { type: 'step/start', seq: 2, time: 9, data: { turn: 1, step: 1 } },
-      {
-        type: 'user/message', seq: 3, time: 10, surfaceOp: 'append',
-        data: { role: 'user', content: [{ type: 'text', text }] },
-      },
-    ],
-  }
-}
+test('infers both v2 explicit markers and historical v1 / unmarked branch descriptors', () => {
+	const rootEvents = completedTurn(1, 'Original question', 'Original answer', 0, 'deepseek-chat')
+	const root = { header: { id: 'root', createdAt: 1 }, inheritedEventCount: 0, events: rootEvents }
 
-function sources() {
-  const root = { header: { id: 'root', createdAt: 1 }, events: firstTurn() }
-  const regenerate = generated('regenerate', 'Original question', 2)
-  const editUser = generated('edit-user', 'Edited question', 3)
-  const editAssistant = {
-    header: { id: 'edit-assistant', parentSession: 'root', seedLength: 6, createdAt: 4 },
-    events: [
-      ...firstTurn('Corrected answer'),
-      { type: 'session/end-seed', seq: 6, time: 7, data: {} },
-    ],
-  }
-  return new Map([root, regenerate, editUser, editAssistant].map(source => [source.header.id, source]))
-}
+	const regenV2 = v2Branch(
+		'regen-v2', 'root', [], 0,
+		completedTurn(1, 'Original question', 'Claude answer', 1, 'claude-sonnet-4-5'),
+		{ turn: 1, role: 'assistant', action: 'regenerate', model: 'claude-sonnet-4-5' },
+		2,
+	)
+	const editUserUnmarked = {
+		header: { id: 'edit-user', parentSession: 'root', seedLength: 0, createdAt: 3 },
+		events: [
+			{ type: 'session/end-seed', seq: 0, time: 7, data: { inherited: true } },
+			...completedTurn(1, 'Edited question', 'Edited answer', 1, 'deepseek-chat'),
+		],
+	}
+	const editAssistantPostCut = {
+		header: { id: 'edit-assistant-v10', parentSession: 'root', createdAt: 4 },
+		inheritedEventCount: 3,
+		events: [
+			...rootEvents.slice(0, 3),
+			{ type: 'session/end-seed', seq: 3, time: 8, data: { inherited: true } },
+			{
+				type: 'assistant/message', seq: 4, time: 8, surfaceOp: 'append',
+				data: {
+					turn: 1, step: 1,
+					message: {
+						id: 'a1-edited', role: 'assistant',
+						source: { kind: 'model', provider: 'deepseek', model: 'deepseek-chat' },
+						content: [{ type: 'text', text: 'Corrected answer' }],
+					},
+				},
+			},
+			{ type: 'step/end', seq: 5, time: 8, data: { turn: 1, step: 1 } },
+			{ type: 'turn/end', seq: 6, time: 8, data: { turn: 1, reason: { kind: 'completed' } } },
+		],
+	}
 
-test('infers which message a durable child branch replaced', () => {
-  const all = sources()
-  assert.deepEqual(inferBranchDescriptor(all.get('root'), all.get('regenerate')), {
-    parentId: 'root', turn: 1, role: 'assistant', action: 'regenerate',
-  })
-  assert.deepEqual(inferBranchDescriptor(all.get('root'), all.get('edit-user')), {
-    parentId: 'root', turn: 1, role: 'user', action: 'edit-user',
-  })
-  assert.deepEqual(inferBranchDescriptor(all.get('root'), all.get('edit-assistant')), {
-    parentId: 'root', turn: 1, role: 'assistant', action: 'edit-assistant',
-  })
+	assert.deepEqual(inferBranchDescriptor(root, regenV2), {
+		parentId: 'root', turn: 1, role: 'assistant', action: 'regenerate', model: 'claude-sonnet-4-5',
+	})
+	assert.deepEqual(inferBranchDescriptor(root, editUserUnmarked), {
+		parentId: 'root', turn: 1, role: 'user', action: 'edit-user', model: 'deepseek-chat',
+	})
+	assert.deepEqual(inferBranchDescriptor(root, editAssistantPostCut), {
+		parentId: 'root', turn: 1, role: 'assistant', action: 'edit-assistant', model: 'deepseek-chat',
+	})
 })
 
-test('builds ChatGPT-style per-message counters and positions the current branch', () => {
-  const all = sources()
-  const root = buildBranchNavigation(all, 'root')
-  assert.deepEqual({ user: root.user, assistant: root.assistant }, {
-    user: { 1: { ids: ['root', 'edit-user'], index: 0 } },
-    assistant: { 1: { ids: ['root', 'regenerate', 'edit-assistant'], index: 0 } },
-  })
-  assert.deepEqual(buildBranchNavigation(all, 'regenerate').assistant[1], {
-    ids: ['root', 'regenerate', 'edit-assistant'], index: 1,
-  })
-})
+test('builds per-session SWR counters with model/label/action metadata and a turn-level tree', () => {
+	const rootEvents = [
+		...completedTurn(1, 'Shared Q1', 'Shared A1', 0, 'deepseek-chat'),
+		...completedTurn(2, 'Design DB', 'Use Postgres', 6, 'deepseek-chat'),
+	]
+	const root = { header: { id: 'root', createdAt: 1 }, inheritedEventCount: 0, events: rootEvents }
 
-test('places an earlier prompt edit beside the original prompt instead of below the whole source session', () => {
-  const root = {
-    header: { id: 'root', createdAt: 1 },
-    events: [
-      ...completedTurn(1, 'Original first prompt', 'Original first reply', 0),
-      ...completedTurn(2, 'Second prompt', 'Second reply', 6),
-    ],
-  }
-  const edited = {
-    header: { id: 'edited', parentSession: 'root', seedLength: 0, createdAt: 2 },
-    events: [
-      { type: 'session/end-seed', seq: 0, time: 1, data: {} },
-      ...completedTurn(1, 'Edited first prompt', 'Edited first reply', 1),
-    ],
-  }
-  const all = new Map([['root', root], ['edited', edited]])
-  const tree = buildBranchNavigation(all, 'edited').tree
-  const visible = node => ({
-    role: node.role,
-    text: node.text,
-    action: node.action ?? null,
-    current: node.sessionIds.includes('edited'),
-    terminals: node.terminalSessionIds,
-    children: node.children.map(visible),
-  })
+	const s2 = v2Branch(
+		's2-claude', 'root', rootEvents.slice(0, 6), 6,
+		[
+			...completedTurn(2, 'Design DB', 'Use SQLite', 7, 'claude-sonnet-4-5'),
+			...completedTurn(3, 'Next step?', 'Add WAL mode', 13, 'claude-sonnet-4-5'),
+		],
+		{ turn: 2, role: 'assistant', action: 'regenerate', model: 'claude-sonnet-4-5' },
+		2,
+	)
 
-  assert.deepEqual(tree === undefined ? undefined : {
-    currentId: tree.currentId,
-    sessionIds: tree.sessionIds,
-    children: tree.children.map(visible),
-  }, {
-    currentId: 'edited',
-    sessionIds: ['root', 'edited'],
-    children: [
-      {
-        role: 'user', text: 'Original first prompt', action: null, current: false, terminals: [],
-        children: [{
-          role: 'assistant', text: 'Original first reply', action: null, current: false, terminals: [],
-          children: [{
-            role: 'user', text: 'Second prompt', action: null, current: false, terminals: [],
-            children: [{
-              role: 'assistant', text: 'Second reply', action: null, current: false, terminals: ['root'], children: [],
-            }],
-          }],
-        }],
-      },
-      {
-        role: 'user', text: 'Edited first prompt', action: 'edit-user', current: true, terminals: [],
-        children: [{
-          role: 'assistant', text: 'Edited first reply', action: null, current: true, terminals: ['edited'], children: [],
-        }],
-      },
-    ],
-  })
+	// s3 edits the assistant reply of s2 at Turn 2
+	const s2Events = s2.events
+	const s2Turn2AssistantIdx = s2Events.findIndex(e => e.type === 'assistant/message' && e.data?.turn === 2)
+	const s3 = v2Branch(
+		's3-edited', 's2-claude', s2Events.slice(0, s2Turn2AssistantIdx), s2Turn2AssistantIdx,
+		[
+			{
+				type: 'assistant/message', seq: 0, time: 20, surfaceOp: 'append',
+				data: {
+					turn: 2, step: 1,
+					message: {
+						id: 'a2-edit', role: 'assistant',
+						source: { kind: 'model', provider: 'anthropic', model: 'claude-sonnet-4-5' },
+						content: [{ type: 'text', text: 'Use SQLite + strict foreign keys' }],
+					},
+				},
+			},
+			{ type: 'step/end', seq: 0, time: 20, data: { turn: 2, step: 1 } },
+			{ type: 'turn/end', seq: 0, time: 20, data: { turn: 2, reason: { kind: 'completed' } } },
+		],
+		{ turn: 2, role: 'assistant', action: 'edit-assistant', model: 'claude-sonnet-4-5' },
+		3,
+	)
+
+	const map = new Map([
+		['root', root],
+		['s2-claude', s2],
+		['s3-edited', s3],
+	])
+	const nav = buildBranchNavigation(map, 's2-claude', {
+		labels: { 's2-claude': 'SQLite 路线' },
+		detached: { 's3-edited': true },
+	})
+
+	assert.deepEqual(nav.assistant[2].ids, ['root', 's2-claude', 's3-edited'])
+	assert.equal(nav.assistant[2].index, 1)
+	assert.equal(nav.assistant[2].versions[0].model, 'deepseek-chat')
+	assert.equal(nav.assistant[2].versions[1].label, 'SQLite 路线')
+	assert.equal(nav.assistant[2].versions[2].action, 'edit-assistant')
+	assert.equal(nav.assistant[2].versions[2].detached, true)
+
+	// Instant SWR lookup for sibling sessions from the same response
+	assert.equal(nav.bySession.root.assistant[2].index, 0)
+	assert.equal(nav.bySession['s3-edited'].assistant[2].index, 2)
+
+	// Turn tree: Turn 1 is shared trunk, Turn 2 branches into 3 sibling Turn-2 cards!
+	assert.equal(nav.tree.children.length, 1)
+	const turn1 = nav.tree.children[0]
+	assert.equal(turn1.turn, 1)
+	assert.deepEqual(turn1.sessionIds, ['root', 's2-claude', 's3-edited'])
+	assert.equal(turn1.children.length, 3)
+	assert.deepEqual(turn1.children.map(c => ({
+		owner: c.ownerSessionId,
+		action: c.action,
+		samePrompt: c.samePromptAsParent,
+		reply: c.assistantText,
+		label: c.label,
+		detached: c.detached,
+		nextTurns: c.children.length,
+	})), [
+		{ owner: 'root', action: null, samePrompt: false, reply: 'Use Postgres', label: null, detached: false, nextTurns: 0 },
+		{ owner: 's2-claude', action: 'regenerate', samePrompt: true, reply: 'Use SQLite', label: 'SQLite 路线', detached: false, nextTurns: 1 },
+		{ owner: 's3-edited', action: 'edit-assistant', samePrompt: true, reply: 'Use SQLite + strict foreign keys', label: null, detached: true, nextTurns: 0 },
+	])
 })
