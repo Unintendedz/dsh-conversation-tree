@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { branchNavigation, branchProvenance, createBranch } from '../lib/index.js'
+import { branchNavigation, branchProjection, branchProvenance, createBranch, lineageAnchorProjection } from '../lib/index.js'
 import { createMetadataStore } from '../lib/metadata-store.js'
 
 const native = { skip: !process.env.DSH_NATIVE_ROOT && 'set DSH_NATIVE_ROOT for native DSH integration' }
@@ -238,6 +238,20 @@ test('native DSH SessionStore.fork() appears in Turn Canvas immediately and afte
 		assert.equal(turn2Fork.userText, 'Follow-up in native fork')
 		assert.equal(turn2Fork.assistantText, 'Answer in native fork')
 		assert.equal(turn2Fork.model, 'new-model')
+
+		// 3. Verify lineageAnchorProjection + branchProjection on real SessionProjectionRegistry
+		const ProjectionMod = await import(pathToFileURL(`${process.env.DSH_NATIVE_ROOT}/node_modules/@deepseek-ai/dsh-session-projection/lib/index.js`).href)
+		if (typeof ProjectionMod.SessionProjectionRegistry === 'function') {
+			new ProjectionMod.SessionProjectionRegistry(owner)
+		} else {
+			await owner.plugin(ProjectionMod).await()
+		}
+		await owner.sessionProjections.register(lineageAnchorProjection)
+		await owner.sessionProjections.register(branchProjection)
+		const sourceAnchor = owner.sessionProjections.snapshot(source, ['dsh-conversation-tree-anchor']).values['dsh-conversation-tree-anchor']
+		const forkAnchor = owner.sessionProjections.snapshot(forked, ['dsh-conversation-tree-anchor']).values['dsh-conversation-tree-anchor']
+		assert.equal(sourceAnchor, 'u:question')
+		assert.equal(forkAnchor, 'u:question', 'native fork inherits the exact same anchor projection value as source')
 	} finally {
 		await owner.fiber.dispose()
 		await rm(storageRoot, { recursive: true, force: true })

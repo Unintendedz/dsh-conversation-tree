@@ -21,7 +21,7 @@ Every edit or regeneration creates an immutable physical child session (`parentS
 ## Install
 
 ```sh
-dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v1.1.0
+dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v1.1.1
 ```
 
 Restart the running DSH Web service (or reload the Desktop app) after installation.
@@ -31,7 +31,7 @@ Restart the running DSH Web service (or reload the Desktop app) after installati
 Install the new release tag, then restart the service:
 
 ```sh
-dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v1.1.0
+dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v1.1.1
 ```
 
 ## Uninstall

@@ -64,19 +64,24 @@ test('projectSidebarFamilies keeps canonical root visible, respects detached bra
 	assert.equal(projected.openTargetByRep.get('root'), 'current-edit')
 })
 
-test('familyHintIds discovers complete parent/child trees including projectless sessions', () => {
+test('familyHintIds discovers complete parent/child trees including projectless sessions and anchor-linked unparented forks', () => {
 	const list = {
-		ids: ['p-root', 'p-child-1', 'p-grandchild', 'unrelated'],
+		ids: ['p-root', 'p-child-1', 'p-grandchild', 'native-fork-unparented', 'unrelated'],
 		byId: {
-			'p-root': { id: 'p-root' },
-			'p-child-1': { id: 'p-child-1', parentId: 'p-root' },
-			'p-grandchild': { id: 'p-grandchild', parentId: 'p-child-1' },
-			unrelated: { id: 'unrelated' },
+			'p-root': { id: 'p-root', projectionValues: { 'dsh-conversation-tree-anchor': 'u:first-msg' } },
+			'p-child-1': { id: 'p-child-1', parentId: 'p-root', projectionValues: { 'dsh-conversation-tree-anchor': 'u:edited-first-msg' } },
+			'p-grandchild': { id: 'p-grandchild', parentId: 'p-child-1', projectionValues: { 'dsh-conversation-tree-anchor': 'u:edited-first-msg' } },
+			'native-fork-unparented': { id: 'native-fork-unparented', projectionValues: { 'dsh-conversation-tree-anchor': 'u:edited-first-msg' } },
+			unrelated: { id: 'unrelated', projectionValues: { 'dsh-conversation-tree-anchor': 'u:other' } },
 		},
 	}
 	assert.deepEqual(familyHintIds(list, 'p-grandchild'), {
 		rootId: 'p-root',
-		ids: ['p-root', 'p-child-1', 'p-grandchild'],
+		ids: ['p-root', 'p-child-1', 'p-grandchild', 'native-fork-unparented'],
+	})
+	assert.deepEqual(familyHintIds(list, 'native-fork-unparented'), {
+		rootId: 'p-root',
+		ids: ['p-root', 'p-child-1', 'p-grandchild', 'native-fork-unparented'],
 	})
 })
 

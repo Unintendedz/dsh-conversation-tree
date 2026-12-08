@@ -324,16 +324,16 @@ test('projectless sessions support branching, persistence.list family discovery,
 	}
 })
 
-test('apply registers projection (v1 + v2 + plugin-namespaced) and RPC endpoints', async () => {
+test('apply registers projections (branch v1/v2 + lineage anchor) and RPC endpoints', async () => {
 	let route
-	let projection
+	const projections = new Map()
 	const ctx = {
 		effect(start) { return start() },
 		inject(services, start) {
 			assert.deepEqual(services, ['sessionProjections'])
 			return start({
 				sessionProjections: {
-					register(definition) { projection = definition; return () => {} },
+					register(definition) { projections.set(definition.key, definition); return () => {} },
 				},
 			})
 		},
@@ -348,15 +348,26 @@ test('apply registers projection (v1 + v2 + plugin-namespaced) and RPC endpoints
 	}
 	apply(ctx, { metadataFile: null })
 
-	assert.equal(projection.key, 'dsh-conversation-tree')
-	assert.equal(projection.apply(null, {
+	const branchProj = projections.get('dsh-conversation-tree')
+	const anchorProj = projections.get('dsh-conversation-tree-anchor')
+	assert.ok(branchProj)
+	assert.ok(anchorProj)
+	assert.equal(branchProj.apply(null, {
 		type: 'plugin:dsh-conversation-tree/branch',
 		data: { version: 1, sessionId: 's-v1' },
 	}), 's-v1')
-	assert.equal(projection.apply(null, {
+	assert.equal(branchProj.apply(null, {
 		type: 'dsh-conversation-tree/branch',
 		data: { version: 2, sessionId: 's-v2', parentId: 'root', turn: 1, role: 'user', action: 'edit-user' },
 	}), 's-v2')
+	assert.equal(anchorProj.apply(null, {
+		type: 'user/message',
+		data: { id: 'msg-1', role: 'user' },
+	}), 'u:msg-1')
+	assert.equal(anchorProj.apply('u:msg-1', {
+		type: 'user/message',
+		data: { id: 'msg-2', role: 'user' },
+	}), 'u:msg-1', 'anchor stays locked to the first user message')
 
 	assert.equal(route.channel, '/dsh-conversation-tree')
 	assert.deepEqual(await route.handler('unknown', {}), {

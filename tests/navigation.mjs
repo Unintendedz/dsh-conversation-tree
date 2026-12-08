@@ -344,3 +344,67 @@ test('preserves multi-generation lineage across native forks and plugin branches
 		{ owner: 'edit-t4', action: 'edit-user', canDetach: true },
 	])
 })
+
+test('reconstructs lineage for DSH 0.2.2+ unparented native forks via exact inherited prefix without matching unrelated sessions', () => {
+	const rootEvents = [
+		...completedTurn(1, 'Q1', 'A1', 0, 'deepseek-chat'),
+		...completedTurn(2, 'Q2', 'A2', 6, 'deepseek-chat'),
+	]
+	rootEvents[2].data.id = 'uuid-q1'
+	rootEvents[8].data.id = 'uuid-q2'
+	const root = { header: { id: 'root', createdAt: 1, isSeeded: false }, inheritedEventCount: 0, events: rootEvents }
+
+	// Unparented DSH 0.2.2+ native fork (no header.parentSession!)
+	const fork1 = {
+		header: { id: 'fork1', createdAt: 2, isSeeded: true },
+		inheritedEventCount: rootEvents.length,
+		events: [
+			...rootEvents,
+			{ type: 'session/end-seed', seq: rootEvents.length, time: 20, data: { inherited: true } },
+			...completedTurn(3, 'Q3 in fork1', 'A3 in fork1', rootEvents.length + 1, 'claude-sonnet-4-5'),
+		],
+	}
+	fork1.events[rootEvents.length + 3].data.id = 'uuid-q3-fork1'
+
+	// Second-generation unparented native fork cut from fork1 after Turn 3
+	const fork2 = {
+		header: { id: 'fork2', createdAt: 3, isSeeded: true },
+		inheritedEventCount: fork1.events.length,
+		events: [
+			...fork1.events,
+			{ type: 'session/end-seed', seq: fork1.events.length, time: 40, data: { inherited: true } },
+			{ type: 'session/title', seq: fork1.events.length + 1, time: 41, data: { title: 'Fork of fork1', messageSeqs: [], source: { kind: 'user' } } },
+		],
+	}
+
+	// Unrelated session with identical prompt text but different message UUID and timestamps
+	const unrelatedEvents = completedTurn(1, 'Q1', 'A1', 0, 'deepseek-chat').map(e => ({ ...e, time: e.time + 9999 }))
+	unrelatedEvents[2] = { ...unrelatedEvents[2], data: { ...unrelatedEvents[2].data, id: 'uuid-unrelated' } }
+	const unrelated = { header: { id: 'unrelated', createdAt: 1, isSeeded: false }, inheritedEventCount: 0, events: unrelatedEvents }
+
+	const nav = buildBranchNavigation(new Map([
+		['root', root],
+		['fork1', fork1],
+		['fork2', fork2],
+		['unrelated', unrelated],
+	]), 'fork2')
+
+	assert.deepEqual(nav.tree.sessionIds, ['root', 'fork1', 'fork2'])
+	assert.equal(nav.bySession.unrelated, undefined, 'unrelated session is excluded from bySession')
+	assert.deepEqual(nav.user, {})
+	assert.deepEqual(nav.assistant, {})
+
+	const t1 = nav.tree.children[0]
+	const t2 = t1.children[0]
+	const t3 = t2.children[0]
+	const t4 = t3.children[0]
+	assert.equal(t2.ownerSessionId, 'root')
+	assert.deepEqual(t2.terminalSessionIds, ['root'])
+	assert.equal(t3.ownerSessionId, 'fork1')
+	assert.equal(t3.action, 'fork')
+	assert.deepEqual(t3.terminalSessionIds, ['fork1'])
+	assert.equal(t4.ownerSessionId, 'fork2')
+	assert.equal(t4.action, 'fork')
+	assert.equal(t4.waiting, true)
+	assert.equal(t4.sessionTitle, 'Fork of fork1')
+})

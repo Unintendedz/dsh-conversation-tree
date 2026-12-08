@@ -21,7 +21,7 @@
 ## 安装
 
 ```sh
-dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v1.1.0
+dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v1.1.1
 ```
 
 安装后重启正在运行的 DSH Web 服务（或重新加载桌面端应用）。
@@ -31,7 +31,7 @@ dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v1.1.0
 安装新版本标签后重启服务：
 
 ```sh
-dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v1.1.0
+dsh plugin --profile web add github:Unintendedz/dsh-conversation-tree#v1.1.1
 ```
 
 ## 卸载

@@ -1,6 +1,7 @@
 /** Pure client-side derivations: sidebar family projection, chat anchors, and 2D Turn Canvas layout. */
 
 export const branchProjectionKey = 'dsh-conversation-tree'
+export const lineageAnchorProjectionKey = 'dsh-conversation-tree-anchor'
 
 export const CARD_WIDTH = 264
 export const CARD_HEIGHT = 114
@@ -59,35 +60,79 @@ export function activeMainSessionId(list) {
 	return undefined
 }
 
-/** Discover connected parent/child session IDs from the browser's live session summary list. */
+/**
+ * Discover connected conversation family session IDs from the browser's live
+ * session summary list, combining `parentId` links and shared first-message
+ * lineage anchors (for DSH 0.2.2+ unparented native forks).
+ */
 export function familyHintIds(list, sessionId) {
 	const byId = list?.byId ?? {}
 	if (byId[sessionId] === undefined) return { rootId: sessionId, ids: [sessionId] }
-	let root = sessionId
-	const seenUp = new Set([root])
-	while (typeof byId[root]?.parentId === 'string' && byId[byId[root].parentId] !== undefined) {
-		const parent = byId[root].parentId
-		if (seenUp.has(parent) || byId[parent]?.origin === 'subagent') break
-		seenUp.add(parent)
-		root = parent
-	}
+	const orderedIds = Array.isArray(list?.ids) ? list.ids : Object.keys(byId)
+	const orderIndex = new Map(orderedIds.map((id, idx) => [id, idx]))
+
 	const childrenByParent = new Map()
-	for (const id of Array.isArray(list?.ids) ? list.ids : Object.keys(byId)) {
+	const membersByAnchor = new Map()
+	for (const id of orderedIds) {
 		const row = byId[id]
-		if (row?.origin === 'subagent' || typeof row?.parentId !== 'string') continue
-		const group = childrenByParent.get(row.parentId) ?? []
-		group.push(id)
-		childrenByParent.set(row.parentId, group)
+		if (row === undefined || row.origin === 'subagent') continue
+		if (typeof row.parentId === 'string' && byId[row.parentId] !== undefined && byId[row.parentId]?.origin !== 'subagent') {
+			const group = childrenByParent.get(row.parentId) ?? []
+			group.push(id)
+			childrenByParent.set(row.parentId, group)
+		}
+		const anchor = row.projectionValues?.[lineageAnchorProjectionKey]
+		if (typeof anchor === 'string' && anchor !== '') {
+			const group = membersByAnchor.get(anchor) ?? []
+			group.push(id)
+			membersByAnchor.set(anchor, group)
+		}
 	}
+
+	// Collect full connected component via parentId (both directions) and shared lineage anchors.
+	const component = new Set()
+	const queue = [sessionId]
+	while (queue.length > 0) {
+		const id = queue.shift()
+		if (component.has(id) || byId[id] === undefined || byId[id]?.origin === 'subagent') continue
+		component.add(id)
+		const row = byId[id]
+		if (typeof row.parentId === 'string' && byId[row.parentId] !== undefined && byId[row.parentId]?.origin !== 'subagent') {
+			queue.push(row.parentId)
+		}
+		for (const childId of childrenByParent.get(id) ?? []) queue.push(childId)
+		const anchor = row.projectionValues?.[lineageAnchorProjectionKey]
+		if (typeof anchor === 'string' && anchor !== '') {
+			for (const peerId of membersByAnchor.get(anchor) ?? []) queue.push(peerId)
+		}
+	}
+
+	// Pick canonical root among parentless component members (prefer non-branch earliest member).
+	const roots = [...component].filter(id => {
+		const parent = byId[id]?.parentId
+		return typeof parent !== 'string' || !component.has(parent)
+	})
+	roots.sort((left, right) => {
+		const leftBranch = byId[left]?.projectionValues?.[branchProjectionKey] === left ? 1 : 0
+		const rightBranch = byId[right]?.projectionValues?.[branchProjectionKey] === right ? 1 : 0
+		if (leftBranch !== rightBranch) return leftBranch - rightBranch
+		const leftOrder = orderIndex.get(left) ?? Number.MAX_SAFE_INTEGER
+		const rightOrder = orderIndex.get(right) ?? Number.MAX_SAFE_INTEGER
+		return leftOrder - rightOrder || left.localeCompare(right)
+	})
+	const root = roots[0] ?? sessionId
+
 	const ids = []
 	const seen = new Set()
 	const visit = id => {
-		if (seen.has(id)) return
+		if (seen.has(id) || !component.has(id)) return
 		seen.add(id)
 		ids.push(id)
 		for (const childId of childrenByParent.get(id) ?? []) visit(childId)
 	}
 	visit(root)
+	for (const id of roots) visit(id)
+	for (const id of component) visit(id)
 	return { rootId: root, ids }
 }
 
