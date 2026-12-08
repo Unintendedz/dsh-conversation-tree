@@ -354,3 +354,203 @@ test('prompt editing and assistant split-regenerate + reply editing mount cleanl
 	const replyEditorPortal = jsxNodes(renderedAsst).find(n => 'portal' in n && n.target === assistantRow)
 	assert.ok(replyEditorPortal, 'assistant inline editor mounts over assistant row')
 })
+
+test('ConversationTreeView renders waiting and continued native forks, switches back to parent terminal, and revalidates on family changes', async () => {
+	const hooks = createHookHarness()
+	const { exports } = await loadBundle(hooks.react)
+	const opened = []
+	const tree = {
+		rootSessionId: 'root',
+		currentId: 'fork-waiting',
+		sessionIds: ['root', 'fork-waiting', 'fork-continued'],
+		terminalSessionIds: [],
+		labels: {},
+		detached: {},
+		children: [{
+			id: 'turn-0',
+			turn: 1,
+			ownerSessionId: 'root',
+			action: null,
+			role: null,
+			samePromptAsParent: false,
+			userText: 'Design DB',
+			userNonText: false,
+			assistantText: 'Use Postgres',
+			assistantNonText: false,
+			completed: true,
+			pending: false,
+			waiting: false,
+			model: 'deepseek-chat',
+			sessionTitle: 'Design DB',
+			label: null,
+			detached: false,
+			canDetach: false,
+			sessionIds: ['root', 'fork-waiting', 'fork-continued'],
+			terminalSessionIds: ['root'],
+			children: [
+				{
+					id: 'turn-0-0',
+					turn: 2,
+					ownerSessionId: 'fork-waiting',
+					action: 'fork',
+					role: null,
+					samePromptAsParent: false,
+					userText: '',
+					userNonText: false,
+					assistantText: '',
+					assistantNonText: false,
+					completed: false,
+					pending: false,
+					waiting: true,
+					model: null,
+					sessionTitle: 'Design DB (2)',
+					label: null,
+					detached: false,
+					canDetach: false,
+					sessionIds: ['fork-waiting'],
+					terminalSessionIds: ['fork-waiting'],
+					children: [],
+				},
+				{
+					id: 'turn-0-1',
+					turn: 2,
+					ownerSessionId: 'fork-continued',
+					action: 'fork',
+					role: null,
+					samePromptAsParent: false,
+					userText: 'Try SQLite',
+					userNonText: false,
+					assistantText: 'Use WAL mode',
+					assistantNonText: false,
+					completed: true,
+					pending: false,
+					waiting: false,
+					model: 'claude-sonnet-4-5',
+					sessionTitle: 'Design DB (3)',
+					label: null,
+					detached: false,
+					canDetach: false,
+					sessionIds: ['fork-continued'],
+					terminalSessionIds: ['fork-continued'],
+					children: [],
+				},
+			],
+		}],
+	}
+
+	const navStore = {
+		subscribe: () => () => {},
+		getVersion: () => 1,
+		getSessionSnapshot: () => ({ user: {}, assistant: {}, tree, metadata: { labels: {}, detached: {} }, version: 1 }),
+		revalidate: async () => ({ ok: true, value: { user: {}, assistant: {}, tree } }),
+	}
+
+	const rendered = hooks.render(exports.ConversationTreeView, {
+		sessionId: 'fork-waiting',
+		useSession: sel => sel({ running: false }),
+		navStore,
+		openTurnFromCanvas: (id, turn) => { opened.push([id, turn]) },
+		t: (key, params) => (params ? `${key}:${JSON.stringify(params)}` : key),
+	})
+
+	const nodes = jsxNodes(rendered)
+	const cards = nodes.filter(n => n.type === 'article' && n.props?.className === 'ct-turnCard')
+	assert.equal(cards.length, 3, 'root turn + waiting fork + continued fork all render')
+
+	const waitingCard = cards.find(n => n.props?.['data-waiting'] === 'true')
+	assert.ok(waitingCard, 'waiting native fork card renders with data-waiting=true')
+	const forkChip = nodes.find(n => n.type === 'span' && n.props?.['data-kind'] === 'fork')
+	assert.ok(forkChip, 'continued native fork card renders fork badge')
+	const sessionEndChip = nodes.find(n => n.type === 'span' && n.props?.['data-kind'] === 'session-end')
+	assert.ok(sessionEndChip, 'parent terminal turn renders session-end badge when viewing descendant fork')
+
+	const cardButtons = nodes.filter(n => n.type === 'button' && n.props?.className === 'ct-turnCardMain')
+	assert.equal(cardButtons.length, 3)
+	// Clicking root's terminal turn while in fork-waiting switches to root at turn 1
+	cardButtons[0].props.onClick()
+	// Clicking the waiting fork opens fork-waiting with turn=null (no fake scroll)
+	cardButtons[1].props.onClick()
+	// Clicking the continued fork opens fork-continued at turn 2
+	cardButtons[2].props.onClick()
+	assert.deepEqual(opened, [
+		['root', 1],
+		['fork-waiting', null],
+		['fork-continued', 2],
+	])
+
+	// Verify live family sync triggers revalidation when a native fork is added to sessions.list
+	const syncHooks = createHookHarness()
+	const { exports: syncExports } = await loadBundle(syncHooks.react)
+	const listSubscribers = new Set()
+	let sessionSnapshot = {
+		ids: ['root'],
+		current: 'root',
+		byId: { root: { id: 'root', title: 'Design DB', running: false, retainedBy: { mainView: 1 } } },
+	}
+	const rpcCalls = []
+	const disposers = []
+	let registeredTreeView = null
+	const syncCtx = {
+		effect(start) { const d = start(); disposers.push(d); return d },
+		locale: { register: () => () => {}, bind: () => key => key },
+		uiConversation: { events: { register: () => () => {} } },
+		modelDirectories: { directoryFor() { throw new Error('not used') } },
+		workspaces: { list: { getSnapshot: () => ({ items: [], archivedSessionIds: [] }), subscribe: () => () => {} } },
+		slots: {
+			inject(_name, mount) { return mount() },
+			entries(name) { return name === 'conversation.session' ? [{ store: {} }] : [] },
+			register(options, component) {
+				if (options.id === 'branches') registeredTreeView = { options, component }
+				return () => {}
+			},
+		},
+		sessions: {
+			list: {
+				getSnapshot: () => sessionSnapshot,
+				subscribe: fn => { listSubscribers.add(fn); return () => listSubscribers.delete(fn) },
+			},
+			async refresh() {},
+		},
+		uiWorkspace: { openSession() {} },
+		connection: {
+			rpc: {
+				async call(_channel, endpoint, payload) {
+					rpcCalls.push({ endpoint, payload })
+					return {
+						ok: true,
+						value: {
+							user: {},
+							assistant: {},
+							bySession: { root: { user: {}, assistant: {} } },
+							tree: { rootSessionId: 'root', currentId: 'root', sessionIds: ['root'], children: [] },
+							metadata: { labels: {}, detached: {} },
+						},
+					}
+				},
+			},
+		},
+	}
+	syncExports.apply(syncCtx)
+	assert.ok(registeredTreeView)
+	const injected = registeredTreeView.options.inject()
+	const unsub = injected.navStore.subscribe(() => {})
+	await injected.navStore.revalidate('root', true)
+	const callsBeforeFork = rpcCalls.filter(c => c.endpoint === 'navigation').length
+
+	sessionSnapshot = {
+		ids: ['root', 'native-fork-1'],
+		current: 'root',
+		byId: {
+			root: { id: 'root', title: 'Design DB', running: false, retainedBy: { mainView: 1 } },
+			'native-fork-1': { id: 'native-fork-1', parentId: 'root', title: 'Design DB (2)', running: false, retainedBy: { mainView: 0 } },
+		},
+	}
+	for (const fn of listSubscribers) fn()
+	await new Promise(resolve => setImmediate(resolve))
+	const navCallsAfterFork = rpcCalls.filter(c => c.endpoint === 'navigation')
+	assert.equal(navCallsAfterFork.length, callsBeforeFork + 1, 'new native fork in sessions.list triggers family revalidation')
+	assert.deepEqual(Array.from(navCallsAfterFork.at(-1).payload.hintSessionIds), ['root', 'native-fork-1'])
+
+	unsub()
+	for (const d of disposers.reverse()) d?.()
+})

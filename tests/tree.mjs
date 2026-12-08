@@ -9,6 +9,7 @@ import {
 	findUserActionSeat,
 	interruptedTurnActionsDefinition,
 	projectSidebarFamilies,
+	resolveTurnCardTarget,
 	turnAssistantText,
 	turnUserNodeKey,
 	turnUserText,
@@ -146,6 +147,81 @@ test('buildCanvasLayout collapses >= 3 unbranched intermediate turns and expands
 	})
 	assert.equal(expanded.items.some(item => item.kind === 'stack'), false)
 	assert.equal(expanded.items.length, 6)
+})
+
+test('preserves parent terminal turns out of collapsed stacks, counts native fork points, and targets parent session on click', () => {
+	const makeTurn = (turn, id, children = [], extra = {}) => ({
+		id,
+		turn,
+		ownerSessionId: 'root',
+		action: null,
+		role: null,
+		samePromptAsParent: false,
+		userText: `Prompt ${String(turn)}`,
+		userNonText: false,
+		assistantText: `Reply ${String(turn)}`,
+		assistantNonText: false,
+		completed: true,
+		pending: false,
+		waiting: false,
+		model: 'deepseek-chat',
+		sessionTitle: null,
+		label: null,
+		detached: false,
+		canDetach: false,
+		sessionIds: ['root', 'fork1'],
+		terminalSessionIds: [],
+		children,
+		...extra,
+	})
+
+	const waitingFork = makeTurn(5, 't5-fork', [], {
+		ownerSessionId: 'fork1',
+		action: 'fork',
+		waiting: true,
+		completed: false,
+		userText: '',
+		assistantText: '',
+		sessionTitle: 'Root (2)',
+		sessionIds: ['fork1'],
+		terminalSessionIds: ['fork1'],
+	})
+	const parentEnd = makeTurn(4, 't4', [waitingFork], {
+		terminalSessionIds: ['root'],
+	})
+	const tree = {
+		rootSessionId: 'root',
+		currentId: 'fork1',
+		sessionIds: ['root', 'fork1'],
+		children: [
+			makeTurn(1, 't1', [
+				makeTurn(2, 't2', [
+					makeTurn(3, 't3', [parentEnd]),
+				]),
+			]),
+		],
+	}
+
+	assert.deepEqual(conversationTreeStats(tree), { sessions: 2, turns: 5, forks: 1 })
+
+	const layout = buildCanvasLayout(tree, { currentId: 'fork1', collapseLongRuns: true })
+	// Turns 1..3 collapse; Turn 4 must stay visible because `root` terminates there!
+	const stack = layout.items.find(item => item.kind === 'stack')
+	assert.ok(stack)
+	assert.equal(stack.startTurn, 1)
+	assert.equal(stack.endTurn, 3)
+	const turn4 = layout.items.find(item => item.id === 't4')
+	const forkItem = layout.items.find(item => item.id === 't5-fork')
+	assert.ok(turn4)
+	assert.ok(forkItem)
+
+	const forkEdge = layout.edges.find(edge => edge.id === 't4->t5-fork')
+	assert.equal(forkEdge?.waiting, true)
+
+	// Clicking Turn 4 while inside fork1 switches back to `root`; clicking Turn 5 stays on `fork1`
+	assert.equal(resolveTurnCardTarget(turn4, 'fork1'), 'root')
+	assert.equal(resolveTurnCardTarget(forkItem, 'fork1'), 'fork1')
+	assert.equal(resolveTurnCardTarget({ ...turn4, currentTerminal: true }, 'root'), 'root')
 })
 
 test('keeps interrupted prompt actions stable through the eventual turn end', () => {

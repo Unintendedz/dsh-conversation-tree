@@ -1,6 +1,6 @@
 {
   "name": "dsh-conversation-tree",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Immutable conversation branching, model-aware regeneration, AI reply editing, and a compact turn canvas for DeepSeek Harness",
   "main": "lib/index.js",
   "scripts": {

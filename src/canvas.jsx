@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { buildCanvasLayout, conversationTreeStats, formatShortModel } from './tree.js'
+import { buildCanvasLayout, conversationTreeStats, formatShortModel, resolveTurnCardTarget } from './tree.js'
 
 const MIN_SCALE = 0.35
 const MAX_SCALE = 1.6
@@ -81,9 +81,10 @@ function TurnCard({
 		}
 	}, [menuOpen, item.label])
 
-	const targetSession = item.currentPath
-		? currentId
-		: item.terminalSessionIds.at(-1) ?? item.sessionIds.at(-1)
+	const targetSession = resolveTurnCardTarget(item, currentId)
+	const hasOtherSessionEnd = !item.currentTerminal
+		&& item.children.length > 0
+		&& item.terminalSessionIds.some(id => id !== currentId)
 
 	const actionBadge = item.action === 'edit-user'
 		? t('badge.editUser')
@@ -91,16 +92,28 @@ function TurnCard({
 			? t('badge.editAssistant')
 			: item.action === 'regenerate'
 				? t('badge.regenerate')
-				: null
+				: item.action === 'fork'
+					? t('badge.fork')
+					: null
 	const shortModel = formatShortModel(item.model)
-	const promptSummary = item.samePromptAsParent
-		? t('canvas.samePrompt')
-		: (item.userText !== '' ? item.userText : (item.userNonText ? t('message.nonText') : '—'))
-	const replySummary = item.pending
-		? t('canvas.generating')
-		: (item.assistantText !== ''
-			? item.assistantText
-			: (item.assistantNonText ? t('message.nonText') : (item.completed ? '—' : t('canvas.generating'))))
+	const turnLabel = item.waiting
+		? t('canvas.forkPendingTurn')
+		: t('tree.turn', { count: String(item.turn) })
+	const promptSummary = item.waiting
+		? (item.sessionTitle || t('canvas.forkWaitingPrompt'))
+		: item.samePromptAsParent
+			? t('canvas.samePrompt')
+			: (item.userText !== '' ? item.userText : (item.userNonText ? t('message.nonText') : '—'))
+	const replySummary = item.waiting
+		? t('canvas.forkWaitingBody')
+		: item.pending
+			? t('canvas.generating')
+			: (item.assistantText !== ''
+				? item.assistantText
+				: (item.assistantNonText ? t('message.nonText') : (item.completed ? '—' : t('canvas.generating'))))
+	const openLabel = item.waiting
+		? t('canvas.openFork', { text: promptSummary })
+		: t('canvas.openTurn', { turn: String(item.turn), text: item.userText || replySummary })
 
 	const saveLabel = async nextLabel => {
 		setBusy(true)
@@ -134,6 +147,8 @@ function TurnCard({
 			className="ct-turnCard"
 			data-current-path={item.currentPath ? 'true' : 'false'}
 			data-current-terminal={item.currentTerminal ? 'true' : 'false'}
+			data-waiting={item.waiting ? 'true' : 'false'}
+			data-action={item.action ?? undefined}
 			data-menu-open={menuOpen ? 'true' : 'false'}
 			style={{
 				insetInlineStart: `${String(item.x)}px`,
@@ -146,18 +161,21 @@ function TurnCard({
 				type="button"
 				className="ct-turnCardMain"
 				aria-current={item.currentTerminal ? 'page' : undefined}
-				aria-label={t('canvas.openTurn', { turn: String(item.turn), text: item.userText || replySummary })}
+				aria-label={openLabel}
 				onClick={() => {
-					if (targetSession !== undefined) onOpenTurn(targetSession, item.turn)
+					if (targetSession !== undefined) onOpenTurn(targetSession, item.waiting ? null : item.turn)
 				}}
 			>
 				<span className="ct-cardHeader">
-					<span className="ct-turnBadge">{t('tree.turn', { count: String(item.turn) })}</span>
-					{actionBadge !== null && (
+					<span className="ct-turnBadge">{turnLabel}</span>
+					{!item.waiting && actionBadge !== null && (
 						<span className="ct-chip" data-kind={item.action}>{actionBadge}</span>
 					)}
 					{shortModel !== null && (
 						<span className="ct-chip" data-kind="model" title={item.model}>{shortModel}</span>
+					)}
+					{hasOtherSessionEnd && (
+						<span className="ct-chip" data-kind="session-end">{t('badge.sessionEnd')}</span>
 					)}
 					{item.currentTerminal && (
 						<span className="ct-chip" data-kind="current">{t('badge.current')}</span>
@@ -178,7 +196,7 @@ function TurnCard({
 				<span className="ct-cardPrompt" data-same={item.samePromptAsParent ? 'true' : 'false'}>
 					{promptSummary}
 				</span>
-				<span className="ct-cardReply" data-pending={item.pending ? 'true' : 'false'}>
+				<span className="ct-cardReply" data-pending={item.pending || item.waiting ? 'true' : 'false'}>
 					{replySummary}
 				</span>
 			</button>
@@ -572,6 +590,7 @@ export function ConversationTreeCanvas({
 							d={edge.d}
 							className="ct-canvasEdge"
 							data-active={edge.active ? 'true' : 'false'}
+							data-waiting={edge.waiting ? 'true' : 'false'}
 						/>
 					))}
 				</svg>

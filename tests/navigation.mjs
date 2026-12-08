@@ -180,3 +180,167 @@ test('builds per-session SWR counters with model/label/action metadata and a tur
 		{ owner: 's3-edited', action: 'edit-assistant', samePrompt: true, reply: 'Use SQLite + strict foreign keys', label: null, detached: true, nextTurns: 0 },
 	])
 })
+
+function nativeFork(id, parentId, inheritedEvents, ownEvents = [], { createdAt = 10, title } = {}) {
+	const inheritedEventCount = inheritedEvents.length
+	const events = [
+		...inheritedEvents,
+		{ type: 'session/end-seed', seq: inheritedEventCount, time: createdAt, data: { inherited: true } },
+	]
+	let seq = inheritedEventCount + 1
+	if (typeof title === 'string') {
+		events.push({ type: 'session/title', seq: seq++, time: createdAt, data: { title } })
+	}
+	for (const ev of ownEvents) events.push({ ...ev, seq: seq++ })
+	return {
+		header: { id, parentSession: parentId, isSeeded: true, createdAt },
+		inheritedEventCount,
+		events,
+	}
+}
+
+test('includes native DSH forks (waiting, end-continued, and mid-turn) in tree without polluting inline switchers', () => {
+	const rootEvents = [
+		...completedTurn(1, 'Design DB', 'Overview', 0, 'deepseek-chat'),
+		...completedTurn(2, 'Use Postgres', 'Postgres schema', 6, 'deepseek-chat'),
+	]
+	const root = { header: { id: 'root', createdAt: 1 }, inheritedEventCount: 0, events: rootEvents }
+
+	// 1. Native fork at the bottom of Turn 2 before any new message is sent
+	const emptyFork = nativeFork('fork-empty', 'root', rootEvents, [], {
+		createdAt: 2,
+		title: 'Design DB (2)',
+	})
+	// 2. Native fork at the bottom of Turn 2 that continued to Turn 3 & 4 while parent stopped at Turn 2
+	const continuedFork = nativeFork('fork-continued', 'root', rootEvents, [
+		...completedTurn(3, 'Try Redis cache', 'Redis design', 0, 'claude-sonnet-4-5'),
+		...completedTurn(4, 'Add eviction policy', 'Use allkeys-lru', 0, 'claude-sonnet-4-5'),
+	], { createdAt: 3, title: 'Design DB (3)' })
+	// 3. Native fork at Turn 1 that also has Turn 2 (competing with parent's Turn 2)
+	const midFork = nativeFork('fork-mid', 'root', rootEvents.slice(0, 6), [
+		...completedTurn(2, 'Use SQLite instead', 'SQLite schema', 0, 'deepseek-chat'),
+	], { createdAt: 4, title: 'SQLite branch' })
+
+	assert.deepEqual(inferBranchDescriptor(root, emptyFork), {
+		parentId: 'root', turn: 3, role: null, action: 'fork', model: null,
+	})
+	assert.deepEqual(inferBranchDescriptor(root, continuedFork), {
+		parentId: 'root', turn: 3, role: null, action: 'fork', model: 'claude-sonnet-4-5',
+	})
+	assert.deepEqual(inferBranchDescriptor(root, midFork), {
+		parentId: 'root', turn: 2, role: null, action: 'fork', model: 'deepseek-chat',
+	})
+
+	const sources = new Map([
+		['root', root],
+		['fork-empty', emptyFork],
+		['fork-continued', continuedFork],
+		['fork-mid', midFork],
+	])
+	const nav = buildBranchNavigation(sources, 'fork-empty')
+
+	// Option A: native forks must NEVER appear in inline chat version counters
+	for (const id of sources.keys()) {
+		assert.deepEqual(nav.bySession[id].user, {}, `${id} has no inline user counters from native forks`)
+		assert.deepEqual(nav.bySession[id].assistant, {}, `${id} has no inline assistant counters from native forks`)
+	}
+
+	assert.deepEqual(nav.tree.sessionIds, ['root', 'fork-empty', 'fork-continued', 'fork-mid'])
+	const turn1 = nav.tree.children[0]
+	assert.equal(turn1.turn, 1)
+	assert.equal(turn1.children.length, 2, 'Turn 1 splits into root Turn 2 and mid-fork Turn 2')
+
+	const [rootTurn2, midTurn2] = turn1.children
+	assert.equal(rootTurn2.ownerSessionId, 'root')
+	assert.deepEqual(rootTurn2.terminalSessionIds, ['root'])
+	assert.equal(midTurn2.ownerSessionId, 'fork-mid')
+	assert.equal(midTurn2.action, 'fork')
+	assert.equal(midTurn2.waiting, false)
+	assert.equal(midTurn2.canDetach, false)
+	assert.equal(midTurn2.detached, false)
+	assert.equal(midTurn2.userText, 'Use SQLite instead')
+
+	assert.equal(rootTurn2.children.length, 2, 'Turn 2 splits into waiting fork and continued fork')
+	const [waitingNode, continuedNode] = rootTurn2.children
+	assert.equal(waitingNode.ownerSessionId, 'fork-empty')
+	assert.equal(waitingNode.action, 'fork')
+	assert.equal(waitingNode.waiting, true)
+	assert.equal(waitingNode.pending, false)
+	assert.equal(waitingNode.sessionTitle, 'Design DB (2)')
+	assert.equal(waitingNode.canDetach, false)
+	assert.deepEqual(waitingNode.terminalSessionIds, ['fork-empty'])
+
+	assert.equal(continuedNode.ownerSessionId, 'fork-continued')
+	assert.equal(continuedNode.action, 'fork')
+	assert.equal(continuedNode.waiting, false)
+	assert.equal(continuedNode.userText, 'Try Redis cache')
+	assert.equal(continuedNode.children.length, 1)
+	assert.equal(continuedNode.children[0].turn, 4)
+	assert.equal(continuedNode.children[0].action, null)
+	assert.deepEqual(continuedNode.children[0].terminalSessionIds, ['fork-continued'])
+})
+
+test('preserves multi-generation lineage across native forks and plugin branches', () => {
+	const rootEvents = [
+		...completedTurn(1, 'Q1', 'A1', 0, 'deepseek-chat'),
+		...completedTurn(2, 'Q2', 'A2', 6, 'deepseek-chat'),
+	]
+	const root = { header: { id: 'root', createdAt: 1 }, inheritedEventCount: 0, events: rootEvents }
+
+	// Plugin regenerate on Turn 2, then native fork off that regenerated Turn 2
+	const regen = v2Branch(
+		'regen-t2', 'root', rootEvents.slice(0, 6), 6,
+		completedTurn(2, 'Q2', 'A2-alt', 7, 'claude-sonnet-4-5'),
+		{ turn: 2, role: 'assistant', action: 'regenerate', model: 'claude-sonnet-4-5' },
+		2,
+	)
+	const forkOfRegen = nativeFork('fork-of-regen', 'regen-t2', regen.events, [], {
+		createdAt: 3,
+		title: 'Alt path (2)',
+	})
+
+	// Native fork off root Turn 2 -> Turn 3 & 4 -> plugin edit-user on Turn 4
+	const forkBranch = nativeFork('native-branch', 'root', rootEvents, [
+		...completedTurn(3, 'Q3', 'A3', 0, 'deepseek-chat'),
+		...completedTurn(4, 'Q4', 'A4', 0, 'deepseek-chat'),
+	], { createdAt: 4 })
+	const turn4StartIdx = forkBranch.events.findIndex(e => e.type === 'turn/start' && e.data?.turn === 4)
+	const editInsideFork = v2Branch(
+		'edit-t4', 'native-branch', forkBranch.events.slice(0, turn4StartIdx), turn4StartIdx,
+		completedTurn(4, 'Q4 edited', 'A4 edited', 0, 'deepseek-chat'),
+		{ turn: 4, role: 'user', action: 'edit-user', model: 'deepseek-chat' },
+		5,
+	)
+
+	const nav = buildBranchNavigation(new Map([
+		['root', root],
+		['regen-t2', regen],
+		['fork-of-regen', forkOfRegen],
+		['native-branch', forkBranch],
+		['edit-t4', editInsideFork],
+	]), 'edit-t4')
+
+	// Inline counters: Turn 2 assistant has ONLY [root, regen-t2]; Turn 4 user has ONLY [native-branch, edit-t4]
+	assert.deepEqual(nav.bySession.root.assistant[2].ids, ['root', 'regen-t2'])
+	assert.deepEqual(nav.bySession['fork-of-regen'].assistant, {})
+	assert.deepEqual(nav.bySession['native-branch'].user[4].ids, ['native-branch', 'edit-t4'])
+	assert.deepEqual(nav.bySession['edit-t4'].user[4].ids, ['native-branch', 'edit-t4'])
+	assert.deepEqual(nav.bySession.root.user, {})
+
+	// Tree: fork-of-regen hangs off regen-t2; native-branch hangs off root T2 and forks cleanly at T4
+	const turn1 = nav.tree.children[0]
+	const rootT2 = turn1.children.find(n => n.ownerSessionId === 'root')
+	const regenT2 = turn1.children.find(n => n.ownerSessionId === 'regen-t2')
+	assert.equal(regenT2.children.length, 1)
+	assert.equal(regenT2.children[0].ownerSessionId, 'fork-of-regen')
+	assert.equal(regenT2.children[0].waiting, true)
+
+	const nativeT3 = rootT2.children.find(n => n.ownerSessionId === 'native-branch')
+	assert.equal(nativeT3.turn, 3)
+	assert.equal(nativeT3.action, 'fork')
+	assert.equal(nativeT3.children.length, 2)
+	assert.deepEqual(nativeT3.children.map(n => ({ owner: n.ownerSessionId, action: n.action, canDetach: n.canDetach })), [
+		{ owner: 'native-branch', action: null, canDetach: false },
+		{ owner: 'edit-t4', action: 'edit-user', canDetach: true },
+	])
+})

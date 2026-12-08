@@ -52,9 +52,11 @@ const zh = {
 	'badge.editUser': '改提问',
 	'badge.editAssistant': '改回复',
 	'badge.regenerate': '重跑',
+	'badge.fork': '独立分支',
 	'badge.edited': '已编辑',
 	'badge.current': '当前',
 	'badge.detached': '独立侧栏',
+	'badge.sessionEnd': '会话终点',
 	'editor.help': '保存为新分支，原对话保持不变',
 	'editor.model': '模型',
 	'editor.effort': '推理强度',
@@ -79,7 +81,11 @@ const zh = {
 	'canvas.zoomOut': '缩小画布',
 	'canvas.samePrompt': '同原提问',
 	'canvas.generating': '正在生成…',
+	'canvas.forkPendingTurn': '新分支',
+	'canvas.forkWaitingPrompt': '新对话分支',
+	'canvas.forkWaitingBody': '尚未发送新消息，点击切换继续',
 	'canvas.openTurn': '打开第 {turn} 轮：{text}',
+	'canvas.openFork': '打开独立分支：{text}',
 	'canvas.branchMenu': '分支操作',
 	'canvas.nameBranch': '命名此分支',
 	'canvas.editBranchName': '修改分支名称',
@@ -112,9 +118,11 @@ const en = {
 	'badge.editUser': 'Edited prompt',
 	'badge.editAssistant': 'Edited reply',
 	'badge.regenerate': 'Rerun',
+	'badge.fork': 'Fork',
 	'badge.edited': 'Edited',
 	'badge.current': 'Current',
 	'badge.detached': 'Standalone',
+	'badge.sessionEnd': 'Session end',
 	'editor.help': 'Saves as a new branch; the original stays intact',
 	'editor.model': 'Model',
 	'editor.effort': 'Reasoning',
@@ -139,7 +147,11 @@ const en = {
 	'canvas.zoomOut': 'Zoom out',
 	'canvas.samePrompt': 'Same prompt',
 	'canvas.generating': 'Generating…',
+	'canvas.forkPendingTurn': 'New fork',
+	'canvas.forkWaitingPrompt': 'New branched chat',
+	'canvas.forkWaitingBody': 'No new messages yet · click to open',
 	'canvas.openTurn': 'Open turn {turn}: {text}',
+	'canvas.openFork': 'Open forked chat: {text}',
 	'canvas.branchMenu': 'Branch actions',
 	'canvas.nameBranch': 'Name branch',
 	'canvas.editBranchName': 'Rename branch',
@@ -281,6 +293,9 @@ const css = `
 	stroke: var(--dsw-alias-state-business-primary);
 	stroke-width: 2;
 }
+.ct-canvasEdge[data-waiting="true"] {
+	stroke-dasharray: 4 4;
+}
 
 /* Collapsed Trunk / Linear Run Card */
 .ct-stackCard {
@@ -342,7 +357,11 @@ const css = `
 	border-color: color-mix(in oklch, var(--dsw-alias-state-business-primary) 45%, var(--dsw-alias-border-l2));
 	background: var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-base));
 }
+.ct-turnCard[data-waiting="true"] {
+	border-style: dashed;
+}
 .ct-turnCard[data-current-terminal="true"] {
+	border-style: solid;
 	border-color: var(--dsw-alias-state-business-primary);
 	background: color-mix(in oklch, var(--dsw-alias-state-business-primary) 7%, var(--dsw-alias-bg-base));
 }
@@ -396,9 +415,15 @@ const css = `
 	border-color: var(--dsw-alias-state-business-primary);
 	color: var(--dsw-alias-state-business-primary);
 }
-.ct-chip[data-kind="edit-assistant"] {
+.ct-chip[data-kind="edit-assistant"],
+.ct-chip[data-kind="session-end"] {
 	color: var(--dsw-alias-label-secondary);
 	background: var(--dsw-alias-interactive-bg-hover);
+}
+.ct-chip[data-kind="fork"] {
+	border-color: color-mix(in oklch, var(--dsw-alias-state-business-primary) 40%, var(--dsw-alias-border-l2));
+	color: var(--dsw-alias-state-business-primary);
+	background: color-mix(in oklch, var(--dsw-alias-state-business-primary) 8%, transparent);
 }
 .ct-branchLabelPill {
 	display: inline-flex;
@@ -919,6 +944,17 @@ function flattenCatalogGroups(snapshot) {
 	return groups
 }
 
+function familySignature(list, sessionId) {
+	if (!list?.byId || typeof sessionId !== 'string' || sessionId === '') return ''
+	const { ids } = familyHintIds(list, sessionId)
+	return ids
+		.map(id => {
+			const row = list.byId[id]
+			return `${id}:${row?.parentId ?? ''}:${row?.running ? '1' : '0'}:${row?.title ?? ''}`
+		})
+		.join('|')
+}
+
 /**
  * Family-scoped SWR store: one RPC populates counters for EVERY session in the
  * conversation family plus the Turn Canvas tree, enabling 0ms switching.
@@ -927,6 +963,7 @@ function createFamilyStore(ctx, onMetadataSync) {
 	const familyByRoot = new Map()
 	const rootBySession = new Map()
 	const inflightByRoot = new Map()
+	const lastSignatureByRoot = new Map()
 	const listeners = new Set()
 	let version = 0
 
@@ -980,7 +1017,10 @@ function createFamilyStore(ctx, onMetadataSync) {
 						},
 					}),
 				}
-				if (canonicalRoot !== lookupRoot) familyByRoot.delete(lookupRoot)
+				if (canonicalRoot !== lookupRoot) {
+					familyByRoot.delete(lookupRoot)
+					lastSignatureByRoot.delete(lookupRoot)
+				}
 				for (const memberId of Object.keys(bySession)) {
 					rootBySession.set(memberId, canonicalRoot)
 				}
@@ -990,6 +1030,8 @@ function createFamilyStore(ctx, onMetadataSync) {
 					tree: result.value.tree ?? null,
 					metadata: result.value.metadata ?? { labels: {}, detached: {} },
 				})
+				const latestList = ctx.sessions?.list?.getSnapshot?.()
+				lastSignatureByRoot.set(canonicalRoot, familySignature(latestList, canonicalRoot))
 				onMetadataSync?.(result.value.metadata)
 				notify()
 			}
@@ -1002,6 +1044,19 @@ function createFamilyStore(ctx, onMetadataSync) {
 		return task
 	}
 
+	const watchSessions = () => ctx.sessions?.list?.subscribe?.(() => {
+		if (listeners.size === 0) return
+		const list = ctx.sessions?.list?.getSnapshot?.()
+		const activeId = activeMainSessionId(list)
+		if (activeId === undefined) return
+		const knownRoot = rootBySession.get(activeId) ?? familyHintIds(list, activeId).rootId
+		if (!familyByRoot.has(knownRoot)) return
+		const sig = familySignature(list, activeId)
+		if (sig === '' || lastSignatureByRoot.get(knownRoot) === sig) return
+		lastSignatureByRoot.set(knownRoot, sig)
+		void revalidate(activeId, false)
+	}) ?? (() => {})
+
 	return {
 		subscribe(listener) {
 			listeners.add(listener)
@@ -1010,9 +1065,11 @@ function createFamilyStore(ctx, onMetadataSync) {
 		getVersion: () => version,
 		getSessionSnapshot,
 		revalidate,
+		watchSessions,
 		clear() {
 			familyByRoot.clear()
 			rootBySession.clear()
+			lastSignatureByRoot.clear()
 			notify()
 		},
 	}
@@ -2069,6 +2126,7 @@ export function apply(ctx) {
 	ctx.effect(() => installStyles(), 'dsh-conversation-tree: styles')
 	ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-conversation-tree: dictionaries')
 	ctx.effect(() => installSidebarFamilyMerger(ctx, metadataSignal), 'dsh-conversation-tree: sidebar families')
+	ctx.effect(() => navStore.watchSessions(), 'dsh-conversation-tree: family sync')
 	ctx.uiConversation.events.register(interruptedTurnActionsDefinition)
 
 	const openBranch = async sessionId => {
@@ -2088,16 +2146,18 @@ export function apply(ctx) {
 
 	const openTurnFromCanvas = async (targetSessionId, turn) => {
 		const activeId = activeMainSessionId(ctx.sessions.list.getSnapshot())
-		pendingScroll = { sessionId: targetSessionId, turn }
+		pendingScroll = Number.isSafeInteger(turn) ? { sessionId: targetSessionId, turn } : null
 		if (targetSessionId === activeId) {
 			conversationActionsRef?.setView?.('chat')
-			setTimeout(() => {
-				if (pendingScroll?.sessionId === targetSessionId) {
-					const targetTurn = pendingScroll.turn
-					pendingScroll = null
-					highlightTurnRow(targetTurn)
-				}
-			}, 30)
+			if (Number.isSafeInteger(turn)) {
+				setTimeout(() => {
+					if (pendingScroll?.sessionId === targetSessionId) {
+						const targetTurn = pendingScroll.turn
+						pendingScroll = null
+						highlightTurnRow(targetTurn)
+					}
+				}, 30)
+			}
 			return
 		}
 		await openBranch(targetSessionId)

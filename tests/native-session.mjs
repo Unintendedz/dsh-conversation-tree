@@ -167,3 +167,79 @@ test('regenerating the first turn records an empty inherited prefix in V4 zstd s
 		await rm(storageRoot, { recursive: true, force: true })
 	}
 })
+
+test('native DSH SessionStore.fork() appears in Turn Canvas immediately and after follow-up turns without entering inline switchers or sidebar folding', native, async () => {
+	const { owner, ctx, source, sessions, storageRoot, metadataStore, digestCache } = await harness({
+		compression: 'zstd',
+	})
+	try {
+		const forked = owner.sessions.fork(source, undefined, 'session-native-fork')
+		forked.append('session/title', {
+			title: 'Synthetic question (2)',
+			messageSeqs: [],
+			source: { kind: 'user' },
+		})
+		const forkHandle = await owner.sessionPersistence.create(forked.header, {
+			inheritedEventCount: forked.inheritedEventCount,
+		})
+		await forkHandle.append(forked.snapshotEvents())
+		await forkHandle.close()
+		sessions.set(forked.id, forked)
+
+		// 1. Cold read right after native fork (before sending any follow-up message)
+		ctx.sessions = new Map()
+		const navFromParent = await branchNavigation(ctx, { sessionId: 'source' }, { metadataStore, digestCache })
+		assert.deepEqual(navFromParent.user, {})
+		assert.deepEqual(navFromParent.assistant, {})
+		assert.deepEqual(navFromParent.tree.sessionIds, ['source', 'session-native-fork'])
+		const turn1 = navFromParent.tree.children[0]
+		assert.deepEqual(turn1.terminalSessionIds, ['source'])
+		assert.equal(turn1.children.length, 1)
+		assert.equal(turn1.children[0].ownerSessionId, 'session-native-fork')
+		assert.equal(turn1.children[0].action, 'fork')
+		assert.equal(turn1.children[0].waiting, true)
+		assert.equal(turn1.children[0].sessionTitle, 'Synthetic question (2)')
+		assert.equal(turn1.children[0].canDetach, false)
+
+		const navFromFork = await branchNavigation(ctx, { sessionId: 'session-native-fork' }, { metadataStore, digestCache })
+		assert.equal(navFromFork.tree.currentId, 'session-native-fork')
+		assert.equal(navFromFork.tree.children[0].children[0].ownerSessionId, 'session-native-fork')
+
+		// Native fork remains independent in sidebar provenance
+		const prov = await branchProvenance(ctx, { sessionIds: ['session-native-fork'] }, { metadataStore, digestCache })
+		assert.equal(prov['session-native-fork'], false)
+
+		// 2. Append Turn 2 in the native fork and re-check live + cold navigation
+		forked.append('turn/start', { turn: 2 })
+		forked.append('step/start', { turn: 2, step: 1 })
+		forked.append('user/message', {
+			id: 'q2', role: 'user', source: { kind: 'user' },
+			content: [{ type: 'text', text: 'Follow-up in native fork' }],
+		}, { surfaceOp: 'append' })
+		forked.append('assistant/message', {
+			turn: 2, step: 1, stream: [],
+			message: {
+				id: 'a2', role: 'assistant',
+				source: { kind: 'model', provider: 'synthetic', model: 'new-model' },
+				content: [{ type: 'text', text: 'Answer in native fork' }],
+			},
+		}, { surfaceOp: 'append' })
+		forked.append('step/end', { turn: 2, step: 1 })
+		forked.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
+
+		ctx.sessions = sessions
+		const navAfterReply = await branchNavigation(ctx, { sessionId: 'session-native-fork' }, { metadataStore, digestCache })
+		assert.deepEqual(navAfterReply.user, {})
+		assert.deepEqual(navAfterReply.assistant, {})
+		const turn2Fork = navAfterReply.tree.children[0].children[0]
+		assert.equal(turn2Fork.turn, 2)
+		assert.equal(turn2Fork.action, 'fork')
+		assert.equal(turn2Fork.waiting, false)
+		assert.equal(turn2Fork.userText, 'Follow-up in native fork')
+		assert.equal(turn2Fork.assistantText, 'Answer in native fork')
+		assert.equal(turn2Fork.model, 'new-model')
+	} finally {
+		await owner.fiber.dispose()
+		await rm(storageRoot, { recursive: true, force: true })
+	}
+})

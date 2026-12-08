@@ -253,11 +253,25 @@ export function conversationTreeStats(tree) {
 	let forks = tree.children.length > 1 ? 1 : 0
 	const walk = node => {
 		turns++
-		if (node.children.length > 1) forks++
+		if (node.children.length > 1 || ((node.terminalSessionIds?.length ?? 0) > 0 && node.children.length > 0)) {
+			forks++
+		}
 		for (const child of node.children) walk(child)
 	}
 	for (const child of tree.children) walk(child)
 	return { sessions: tree.sessionIds.length, turns, forks }
+}
+
+/** Resolve which session a Turn Card should open when clicked. */
+export function resolveTurnCardTarget(item, currentId) {
+	if (!item) return undefined
+	if (item.currentTerminal) return currentId
+	const terminals = Array.isArray(item.terminalSessionIds) ? item.terminalSessionIds : []
+	for (let index = terminals.length - 1; index >= 0; index--) {
+		if (terminals[index] !== currentId) return terminals[index]
+	}
+	if (item.currentPath) return currentId
+	return Array.isArray(item.sessionIds) ? item.sessionIds.at(-1) : undefined
 }
 
 /**
@@ -281,7 +295,7 @@ export function buildCanvasLayout(tree, options = {}) {
 		if (!isRootChild && node.action !== null) return false
 		if (node.label !== null && node.label !== undefined && node.label !== '') return false
 		if (node.detached === true) return false
-		if (node.terminalSessionIds?.includes(currentId)) return false
+		if ((node.terminalSessionIds?.length ?? 0) > 0) return false
 		return true
 	}
 
@@ -374,6 +388,7 @@ export function buildCanvasLayout(tree, options = {}) {
 					id: `${node.id}->${placedChild.id}`,
 					d: `M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`,
 					active: Boolean(node.currentPath && placedChild.currentPath),
+					waiting: Boolean(placedChild.waiting),
 				})
 			}
 		}
