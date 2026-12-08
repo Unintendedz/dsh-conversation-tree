@@ -145,6 +145,28 @@ test('regenerate forks before the selected turn and replays the exact user conte
 	assert.deepEqual(plan.config, events[11].data.header.config)
 })
 
+test('requestConfig strips adapterDefaults-derived maxTokens and reasoningEffort', () => {
+	const events = conversation()
+	events[11].data.header = {
+		config: {
+			provider: 'openrouter',
+			model: 'minimax/minimax-m4',
+			reasoningEffort: 'xhigh',
+			maxTokens: 524288,
+		},
+		adapterDefaults: {
+			maxTokens: true,
+			reasoningEffort: true,
+		},
+	}
+
+	const plan = planBranch(events, { action: 'regenerate', turn: 2 })
+	assert.deepEqual(plan.config, {
+		provider: 'openrouter',
+		model: 'minimax/minimax-m4',
+	})
+})
+
 test('editing a user message preserves non-text attachments and generates from the edit', () => {
 	const events = conversation()
 	const plan = planBranch(events, {

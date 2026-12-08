@@ -193,6 +193,55 @@ test('edit-user creates a V4 seeded child with explicit v2 lineage marker and is
 	}])
 })
 
+test('createBranch omits historical maxTokens from child agentOptions so adapter defaults re-resolve', async () => {
+	const { ctx, calls, events } = harness()
+	events[3].data.header = {
+		config: {
+			provider: 'openrouter',
+			model: 'minimax/minimax-m4',
+			reasoningEffort: 'xhigh',
+			maxTokens: 524288,
+		},
+		adapterDefaults: { maxTokens: true },
+	}
+	await createBranch(ctx, {
+		sessionId: 'source',
+		action: 'edit-user',
+		turn: 1,
+		text: 'Retry after fixing model cap',
+		modelSelection: { provider: 'openrouter', model: 'minimax/minimax-m4', reasoningEffort: 'xhigh' },
+	}, { randomUUID: () => 'fresh-cap', messageUUID: () => 'm-cap', now: () => 12 })
+
+	assert.deepEqual(calls.create[0].agentOptions, {
+		provider: 'openrouter',
+		model: 'minimax/minimax-m4',
+	})
+	assert.equal('maxTokens' in calls.create[0].agentOptions, false)
+
+	// Even if a previously poisoned branch logged maxTokens without adapterDefaults,
+	// re-branching must still omit maxTokens instead of freezing the stale cap.
+	events[3].data.header = {
+		config: {
+			provider: 'openrouter',
+			model: 'minimax/minimax-m4',
+			reasoningEffort: 'xhigh',
+			maxTokens: 524288,
+		},
+	}
+	await createBranch(ctx, {
+		sessionId: 'source',
+		action: 'regenerate',
+		turn: 1,
+		modelSelection: { provider: 'openrouter', model: 'minimax/minimax-m4', reasoningEffort: 'max' },
+	}, { randomUUID: () => 'fresh-cap-2', messageUUID: () => 'm-cap-2', now: () => 13 })
+
+	assert.deepEqual(calls.create[1].agentOptions, {
+		provider: 'openrouter',
+		model: 'minimax/minimax-m4',
+	})
+	assert.equal('maxTokens' in calls.create[1].agentOptions, false)
+})
+
 test('cold edit-assistant preserves inherited prefix, appends edited reply after end-seed, and never runs the model', async () => {
 	const { ctx, calls, childCtx } = harness({ cold: true })
 	const result = await createBranch(ctx, {
