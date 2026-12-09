@@ -11,6 +11,7 @@ import {
 	createBranch,
 	inject,
 	name,
+	readSessionPreview,
 	updateBranchMetadata,
 } from '../lib/index.js'
 import { createMetadataStore } from '../lib/metadata-store.js'
@@ -374,4 +375,47 @@ test('apply registers projections (branch v1/v2 + lineage anchor) and RPC endpoi
 		ok: false,
 		error: { code: 'bad-request', message: 'unknown dsh-conversation-tree endpoint "unknown"', details: {} },
 	})
+	const invalidPreview = await route.handler('preview', { sessionId: '' })
+	assert.equal(invalidPreview.ok, false)
+	assert.equal(invalidPreview.error.code, 'bad-request')
+})
+
+test('readSessionPreview reads cold archived sessions cleanly, closes read handles, and includes stored labels', async () => {
+	const tmp = await mkdtemp(join(tmpdir(), 'dsh-ct-preview-'))
+	try {
+		const metadataStore = createMetadataStore(join(tmp, 'metadata.json'))
+		await metadataStore.setLabel('archived-branch', '归档对照版')
+		const events = firstTurn()
+		const ops = []
+		const ctx = {
+			sessions: { get: () => undefined },
+			sessionPersistence: {
+				async open(id, access) {
+					ops.push([id, access])
+					if (id !== 'archived-branch') throw new Error('ENOENT')
+					return {
+						header: { id, createdAt: 99 },
+						inheritedEventCount: 0,
+						async read() { return { events } },
+						async close() { ops.push('closed') },
+					}
+				},
+			},
+		}
+
+		const preview = await readSessionPreview(ctx, { sessionId: 'archived-branch' }, { metadataStore })
+		assert.deepEqual(ops, [['archived-branch', 'read'], 'closed'])
+		assert.equal(preview.sessionId, 'archived-branch')
+		assert.equal(preview.label, '归档对照版')
+		assert.equal(preview.turns.length, 1)
+		assert.equal(preview.turns[0].messages[0].text, 'Original question')
+		assert.equal(preview.turns[0].messages[1].text, 'Original answer')
+
+		await assert.rejects(
+			readSessionPreview(ctx, { sessionId: 'missing' }, { metadataStore }),
+			err => err.code === 'session-not-found',
+		)
+	} finally {
+		await rm(tmp, { recursive: true, force: true })
+	}
 })

@@ -229,6 +229,75 @@ test('preserves parent terminal turns out of collapsed stacks, counts native for
 	assert.equal(resolveTurnCardTarget({ ...turn4, currentTerminal: true }, 'root'), 'root')
 })
 
+test('resolveTurnCardTarget and buildCanvasLayout respect archived sessions without abandoning active paths', () => {
+	const makeTurn = (turn, id, children = [], extra = {}) => ({
+		id,
+		turn,
+		ownerSessionId: 'root',
+		action: null,
+		role: null,
+		samePromptAsParent: false,
+		userText: `Prompt ${String(turn)}`,
+		userNonText: false,
+		assistantText: `Reply ${String(turn)}`,
+		assistantNonText: false,
+		completed: true,
+		pending: false,
+		waiting: false,
+		model: 'deepseek-chat',
+		sessionTitle: null,
+		label: null,
+		detached: false,
+		canDetach: false,
+		sessionIds: ['root', 'active-fork', 'archived-fork'],
+		terminalSessionIds: [],
+		children,
+		...extra,
+	})
+
+	const archivedBranchLeaf = makeTurn(3, 't3-arch', [], {
+		ownerSessionId: 'archived-fork',
+		action: 'fork',
+		sessionIds: ['archived-fork'],
+		terminalSessionIds: ['archived-fork'],
+	})
+	const activeBranchLeaf = makeTurn(3, 't3-active', [], {
+		ownerSessionId: 'active-fork',
+		action: 'fork',
+		sessionIds: ['active-fork'],
+		terminalSessionIds: ['active-fork'],
+	})
+	const sharedTurn2 = makeTurn(2, 't2', [activeBranchLeaf, archivedBranchLeaf], {
+		terminalSessionIds: ['root'],
+	})
+	const tree = {
+		rootSessionId: 'root',
+		currentId: 'active-fork',
+		sessionIds: ['root', 'active-fork', 'archived-fork'],
+		children: [makeTurn(1, 't1', [sharedTurn2])],
+	}
+
+	const archived = new Set(['root', 'archived-fork'])
+	const layout = buildCanvasLayout(tree, { currentId: 'active-fork', archivedSessionIds: archived })
+	const turn2 = layout.items.find(item => item.id === 't2')
+	const activeItem = layout.items.find(item => item.id === 't3-active')
+	const archivedItem = layout.items.find(item => item.id === 't3-arch')
+
+	assert.equal(turn2.allArchived, false)
+	assert.deepEqual(turn2.archivedTerminalIds, ['root'])
+	assert.equal(activeItem.allArchived, false)
+	assert.equal(archivedItem.allArchived, true)
+	assert.equal(layout.edges.find(e => e.id === 't2->t3-arch')?.archived, true)
+	assert.equal(layout.edges.find(e => e.id === 't2->t3-active')?.archived, false)
+
+	// On Turn 2 (on current active path, with archived `root` ending here), click stays on `active-fork`
+	assert.equal(resolveTurnCardTarget(turn2, 'active-fork', archived), 'active-fork')
+	// Even when viewing from another branch (currentPath = false), Turn 2 prefers unarchived `active-fork` over archived `root`
+	assert.equal(resolveTurnCardTarget({ ...turn2, currentPath: false }, 'other-active', archived), 'active-fork')
+	// Clicking purely archived leaf resolves to `archived-fork` so canvas opens read-only preview
+	assert.equal(resolveTurnCardTarget(archivedItem, 'active-fork', archived), 'archived-fork')
+})
+
 test('keeps interrupted prompt actions stable through the eventual turn end', () => {
 	const turnStart = { type: 'turn/start', seq: 1, time: 1, data: { turn: 3 } }
 	const stepStart = { type: 'step/start', seq: 2, time: 2, data: { turn: 3, step: 1 } }

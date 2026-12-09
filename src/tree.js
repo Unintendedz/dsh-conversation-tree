@@ -307,16 +307,24 @@ export function conversationTreeStats(tree) {
 	return { sessions: tree.sessionIds.length, turns, forks }
 }
 
-/** Resolve which session a Turn Card should open when clicked. */
-export function resolveTurnCardTarget(item, currentId) {
+/** Resolve which session a Turn Card should open (or preview when archived) on click. */
+export function resolveTurnCardTarget(item, currentId, archivedIds) {
 	if (!item) return undefined
+	const archived = archivedIds instanceof Set ? archivedIds : new Set(archivedIds ?? [])
 	if (item.currentTerminal) return currentId
 	const terminals = Array.isArray(item.terminalSessionIds) ? item.terminalSessionIds : []
 	for (let index = terminals.length - 1; index >= 0; index--) {
-		if (terminals[index] !== currentId) return terminals[index]
+		if (terminals[index] !== currentId && !archived.has(terminals[index])) return terminals[index]
 	}
 	if (item.currentPath) return currentId
-	return Array.isArray(item.sessionIds) ? item.sessionIds.at(-1) : undefined
+	const sessions = Array.isArray(item.sessionIds) ? item.sessionIds : []
+	for (let index = sessions.length - 1; index >= 0; index--) {
+		if (!archived.has(sessions[index])) return sessions[index]
+	}
+	for (let index = terminals.length - 1; index >= 0; index--) {
+		if (terminals[index] !== currentId) return terminals[index]
+	}
+	return sessions.at(-1)
 }
 
 /**
@@ -331,6 +339,9 @@ export function buildCanvasLayout(tree, options = {}) {
 	const currentId = options.currentId ?? tree.currentId
 	const collapseLongRuns = options.collapseLongRuns !== false
 	const expandedIds = typeof options.expandedStackIds?.has === 'function' ? options.expandedStackIds : new Set()
+	const archived = options.archivedSessionIds instanceof Set
+		? options.archivedSessionIds
+		: new Set(options.archivedSessionIds ?? [])
 	const minChain = options.minChain ?? 3
 	let collapsibleCount = 0
 
@@ -369,6 +380,7 @@ export function buildCanvasLayout(tree, options = {}) {
 							firstPrompt: chain[0].userText,
 							currentPath: allSessionIds.includes(currentId),
 							currentTerminal: false,
+							allArchived: allSessionIds.length > 0 && allSessionIds.every(id => archived.has(id)),
 							sessionIds: allSessionIds,
 							turns: chain,
 							children: tailChildren,
@@ -377,11 +389,15 @@ export function buildCanvasLayout(tree, options = {}) {
 					}
 				}
 			}
+			const sessionIds = Array.isArray(node.sessionIds) ? node.sessionIds : []
+			const terminalSessionIds = Array.isArray(node.terminalSessionIds) ? node.terminalSessionIds : []
 			out.push({
 				kind: 'turn',
 				...node,
-				currentPath: node.sessionIds.includes(currentId),
-				currentTerminal: node.terminalSessionIds.includes(currentId),
+				currentPath: sessionIds.includes(currentId),
+				currentTerminal: terminalSessionIds.includes(currentId),
+				allArchived: sessionIds.length > 0 && sessionIds.every(id => archived.has(id)),
+				archivedTerminalIds: terminalSessionIds.filter(id => archived.has(id)),
 				children: compressChildren(node.children, false),
 			})
 		}
@@ -434,6 +450,7 @@ export function buildCanvasLayout(tree, options = {}) {
 					d: `M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`,
 					active: Boolean(node.currentPath && placedChild.currentPath),
 					waiting: Boolean(placedChild.waiting),
+					archived: Boolean(placedChild.allArchived),
 				})
 			}
 		}

@@ -17,9 +17,11 @@ function CanvasIcon({ kind }) {
 				? <><rect x="3" y="3.5" width="12" height="4" rx="1" /><path d="M5 10.5h8M6.5 13.5h5" /></>
 				: kind === 'more'
 					? <><circle cx="4.5" cy="9" r="1" fill="currentColor" stroke="none" /><circle cx="9" cy="9" r="1" fill="currentColor" stroke="none" /><circle cx="13.5" cy="9" r="1" fill="currentColor" stroke="none" /></>
-					: kind === 'plus'
-						? <path d="M9 4v10M4 9h10" />
-						: <path d="M4 9h10" />
+					: kind === 'close'
+						? <path d="m4.5 4.5 9 9M13.5 4.5l-9 9" />
+						: kind === 'plus'
+							? <path d="M9 4v10M4 9h10" />
+							: <path d="M4 9h10" />
 	return (
 		<svg className="ct-icon" viewBox="0 0 18 18" aria-hidden="true">
 			{paths}
@@ -33,6 +35,7 @@ function StackCard({ item, onExpand, t }) {
 			type="button"
 			className="ct-stackCard"
 			data-current-path={item.currentPath ? 'true' : 'false'}
+			data-archived={item.allArchived ? 'true' : 'false'}
 			style={{
 				insetInlineStart: `${String(item.x)}px`,
 				insetBlockStart: `${String(item.y)}px`,
@@ -60,10 +63,14 @@ function StackCard({ item, onExpand, t }) {
 function TurnCard({
 	item,
 	currentId,
+	archivedSet,
+	previewSessionId,
 	menuOpen,
 	onToggleMenu,
 	onCloseMenu,
 	onOpenTurn,
+	onPreviewArchived,
+	onUnarchiveBranch,
 	onRenameBranch,
 	onToggleDetach,
 	t,
@@ -81,10 +88,22 @@ function TurnCard({
 		}
 	}, [menuOpen, item.label])
 
-	const targetSession = resolveTurnCardTarget(item, currentId)
+	const targetSession = resolveTurnCardTarget(item, currentId, archivedSet)
+	const isTargetArchived = targetSession !== undefined && archivedSet.has(targetSession)
+	const archivedTerminalId = !isTargetArchived
+		? (item.archivedTerminalIds ?? []).findLast(id => id !== currentId && archivedSet.has(id))
+		: undefined
+	const archivedActionSessionId = isTargetArchived ? targetSession : archivedTerminalId
 	const hasOtherSessionEnd = !item.currentTerminal
 		&& item.children.length > 0
-		&& item.terminalSessionIds.some(id => id !== currentId)
+		&& item.terminalSessionIds.some(id => id !== currentId && !archivedSet.has(id))
+	const hasArchivedOnlySessionEnd = !item.currentTerminal
+		&& item.children.length > 0
+		&& !hasOtherSessionEnd
+		&& archivedTerminalId !== undefined
+	const previewSelected = previewSessionId !== null
+		&& isTargetArchived
+		&& item.sessionIds.includes(previewSessionId)
 
 	const actionBadge = item.action === 'edit-user'
 		? t('badge.editUser')
@@ -111,9 +130,13 @@ function TurnCard({
 			: (item.assistantText !== ''
 				? item.assistantText
 				: (item.assistantNonText ? t('message.nonText') : (item.completed ? '—' : t('canvas.generating'))))
-	const openLabel = item.waiting
-		? t('canvas.openFork', { text: promptSummary })
-		: t('canvas.openTurn', { turn: String(item.turn), text: item.userText || replySummary })
+	const openLabel = isTargetArchived
+		? (item.waiting
+			? t('canvas.openArchivedFork', { text: promptSummary })
+			: t('canvas.openArchivedTurn', { turn: String(item.turn), text: item.userText || replySummary }))
+		: (item.waiting
+			? t('canvas.openFork', { text: promptSummary })
+			: t('canvas.openTurn', { turn: String(item.turn), text: item.userText || replySummary }))
 
 	const saveLabel = async nextLabel => {
 		setBusy(true)
@@ -142,12 +165,28 @@ function TurnCard({
 		}
 	}
 
+	const unarchiveFromMenu = async () => {
+		if (archivedActionSessionId === undefined) return
+		setBusy(true)
+		setMenuError(null)
+		try {
+			await onUnarchiveBranch(archivedActionSessionId)
+			onCloseMenu()
+		} catch (error) {
+			setMenuError(error instanceof Error ? error.message : String(error))
+		} finally {
+			setBusy(false)
+		}
+	}
+
 	return (
 		<article
 			className="ct-turnCard"
 			data-current-path={item.currentPath ? 'true' : 'false'}
 			data-current-terminal={item.currentTerminal ? 'true' : 'false'}
 			data-waiting={item.waiting ? 'true' : 'false'}
+			data-archived={isTargetArchived ? 'true' : 'false'}
+			data-preview-selected={previewSelected ? 'true' : 'false'}
 			data-action={item.action ?? undefined}
 			data-menu-open={menuOpen ? 'true' : 'false'}
 			style={{
@@ -163,11 +202,17 @@ function TurnCard({
 				aria-current={item.currentTerminal ? 'page' : undefined}
 				aria-label={openLabel}
 				onClick={() => {
-					if (targetSession !== undefined) onOpenTurn(targetSession, item.waiting ? null : item.turn)
+					if (targetSession === undefined) return
+					const targetTurn = item.waiting ? null : item.turn
+					if (isTargetArchived) onPreviewArchived(targetSession, targetTurn)
+					else onOpenTurn(targetSession, targetTurn)
 				}}
 			>
 				<span className="ct-cardHeader">
 					<span className="ct-turnBadge">{turnLabel}</span>
+					{isTargetArchived && (
+						<span className="ct-chip" data-kind="archived">{t('badge.archived')}</span>
+					)}
 					{!item.waiting && actionBadge !== null && (
 						<span className="ct-chip" data-kind={item.action}>{actionBadge}</span>
 					)}
@@ -176,6 +221,9 @@ function TurnCard({
 					)}
 					{hasOtherSessionEnd && (
 						<span className="ct-chip" data-kind="session-end">{t('badge.sessionEnd')}</span>
+					)}
+					{hasArchivedOnlySessionEnd && (
+						<span className="ct-chip" data-kind="archived-end">{t('badge.archivedEnd')}</span>
 					)}
 					{item.currentTerminal && (
 						<span className="ct-chip" data-kind="current">{t('badge.current')}</span>
@@ -278,6 +326,29 @@ function TurnCard({
 						</form>
 					) : (
 						<div className="ct-popoverMenu">
+							{archivedActionSessionId !== undefined && (
+								<>
+									<button
+										type="button"
+										className="ct-popoverItem"
+										disabled={busy}
+										onClick={() => {
+											onCloseMenu()
+											onPreviewArchived(archivedActionSessionId, item.waiting ? null : item.turn)
+										}}
+									>
+										{t('canvas.viewArchived')}
+									</button>
+									<button
+										type="button"
+										className="ct-popoverItem"
+										disabled={busy}
+										onClick={() => { void unarchiveFromMenu() }}
+									>
+										{busy ? t('canvas.unarchiving') : t('canvas.unarchiveBranch')}
+									</button>
+								</>
+							)}
 							<button
 								type="button"
 								className="ct-popoverItem"
@@ -308,12 +379,222 @@ function TurnCard({
 	)
 }
 
+function ArchivedSessionPreviewDrawer({
+	target,
+	isArchived,
+	escapeDisabled,
+	loadSessionPreview,
+	onUnarchiveBranch,
+	onOpenSession,
+	onClose,
+	t,
+}) {
+	const bodyRef = useRef(null)
+	const [state, setState] = useState({ sessionId: target.sessionId, status: 'loading', data: null, error: null })
+	const [unarchiving, setUnarchiving] = useState(false)
+	const [actionError, setActionError] = useState(null)
+
+	useEffect(() => {
+		let alive = true
+		setActionError(null)
+		setState({ sessionId: target.sessionId, status: 'loading', data: null, error: null })
+		if (typeof loadSessionPreview !== 'function') {
+			setState({ sessionId: target.sessionId, status: 'error', data: null, error: 'preview loader unavailable' })
+			return () => { alive = false }
+		}
+		void loadSessionPreview(target.sessionId).then(result => {
+			if (!alive) return
+			if (!result?.ok || !result.value) {
+				setState({
+					sessionId: target.sessionId,
+					status: 'error',
+					data: null,
+					error: result?.error?.message ?? 'unknown error',
+				})
+				return
+			}
+			setState({ sessionId: target.sessionId, status: 'ready', data: result.value, error: null })
+		}).catch(cause => {
+			if (!alive) return
+			setState({
+				sessionId: target.sessionId,
+				status: 'error',
+				data: null,
+				error: cause instanceof Error ? cause.message : String(cause),
+			})
+		})
+		return () => { alive = false }
+	}, [target.sessionId, loadSessionPreview])
+
+	useEffect(() => {
+		if (state.status !== 'ready' || state.sessionId !== target.sessionId || !Number.isSafeInteger(target.turn)) return
+		const row = bodyRef.current?.querySelector?.(`[data-preview-turn="${String(target.turn)}"]`)
+		row?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+	}, [state.status, state.sessionId, target.sessionId, target.turn, target.nonce])
+
+	useEffect(() => {
+		if (escapeDisabled || typeof document === 'undefined') return undefined
+		const onKeyDown = event => {
+			if (event.key === 'Escape') onClose()
+		}
+		document.addEventListener('keydown', onKeyDown)
+		return () => document.removeEventListener('keydown', onKeyDown)
+	}, [escapeDisabled, onClose])
+
+	const handleUnarchive = async () => {
+		setUnarchiving(true)
+		setActionError(null)
+		try {
+			await onUnarchiveBranch(target.sessionId)
+		} catch (cause) {
+			setActionError(t('preview.unarchiveError', {
+				message: cause instanceof Error ? cause.message : String(cause),
+			}))
+		} finally {
+			setUnarchiving(false)
+		}
+	}
+
+	const preview = state.sessionId === target.sessionId ? state.data : null
+	const heading = preview?.label || preview?.title || t('preview.titleFallback')
+	const turns = preview?.turns ?? []
+
+	return (
+		<aside
+			className="ct-previewDrawer"
+			role="region"
+			aria-label={heading}
+			data-archived={isArchived ? 'true' : 'false'}
+			onClick={event => event.stopPropagation()}
+		>
+			<header className="ct-previewHeader">
+				<div className="ct-previewHeadingWrap">
+					<h3 className="ct-previewTitle" title={heading}>{heading}</h3>
+					<div className="ct-previewMeta">
+						<span className="ct-chip" data-kind={isArchived ? 'archived' : 'restored'}>
+							{isArchived ? t('preview.readOnlyBadge') : t('preview.restoredBadge')}
+						</span>
+						{state.status === 'ready' && (
+							<span className="ct-previewCount">
+								{t('preview.turnCount', { count: String(turns.length) })}
+							</span>
+						)}
+					</div>
+				</div>
+				<div className="ct-previewHeaderActions">
+					{isArchived ? (
+						<button
+							type="button"
+							className="ct-previewActionBtn"
+							data-primary="true"
+							disabled={unarchiving}
+							onClick={() => { void handleUnarchive() }}
+						>
+							{unarchiving ? t('preview.unarchiving') : t('preview.unarchive')}
+						</button>
+					) : (
+						<button
+							type="button"
+							className="ct-previewActionBtn"
+							data-primary="true"
+							onClick={() => {
+								onClose()
+								onOpenSession(target.sessionId, target.turn)
+							}}
+						>
+							{t('preview.openSession')}
+						</button>
+					)}
+					<button
+						type="button"
+						className="ct-previewCloseBtn"
+						aria-label={t('preview.close')}
+						title={t('preview.close')}
+						onClick={onClose}
+					>
+						<CanvasIcon kind="close" />
+					</button>
+				</div>
+			</header>
+
+			{actionError !== null && (
+				<p className="ct-previewBannerError" role="alert">{actionError}</p>
+			)}
+
+			<div ref={bodyRef} className="ct-previewBody">
+				{state.status === 'loading' && (
+					<p className="ct-previewState">{t('preview.loading')}</p>
+				)}
+				{state.status === 'error' && (
+					<p className="ct-previewState" data-error="true" role="alert">
+						{t('preview.error', { message: state.error })}
+					</p>
+				)}
+				{state.status === 'ready' && turns.length === 0 && (
+					<p className="ct-previewState">{t('preview.empty')}</p>
+				)}
+				{state.status === 'ready' && turns.map(turn => {
+					const shortModel = formatShortModel(turn.model)
+					return (
+						<section
+							key={turn.turn}
+							className="ct-previewTurn"
+							data-preview-turn={String(turn.turn)}
+							data-focused={target.turn === turn.turn ? 'true' : 'false'}
+						>
+							<div className="ct-previewTurnHeader">
+								<span className="ct-turnBadge">{t('tree.turn', { count: String(turn.turn) })}</span>
+								{shortModel !== null && (
+									<span className="ct-chip" data-kind="model" title={turn.model}>{shortModel}</span>
+								)}
+								{!turn.completed && (
+									<span className="ct-chip" data-kind="incomplete">{t('preview.incomplete')}</span>
+								)}
+							</div>
+							<div className="ct-previewMessages">
+								{turn.messages.map((message, index) => (
+									<div
+										key={`${String(turn.turn)}-${message.role}-${String(index)}`}
+										className="ct-previewMessage"
+										data-role={message.role}
+									>
+										<div className="ct-previewRole">
+											<span>{message.role === 'user' ? t('preview.roleUser') : t('preview.roleAssistant')}</span>
+											{message.attachments > 0 && (
+												<span className="ct-chip">
+													{t('preview.attachments', { count: String(message.attachments) })}
+												</span>
+											)}
+										</div>
+										{message.toolCalls.length > 0 && (
+											<div className="ct-previewTools">
+												{t('preview.toolCalls', { names: message.toolCalls.join(', ') })}
+											</div>
+										)}
+										{message.text !== '' && (
+											<div className="ct-previewText">{message.text}</div>
+										)}
+									</div>
+								))}
+							</div>
+						</section>
+					)
+				})}
+			</div>
+		</aside>
+	)
+}
+
 export function ConversationTreeCanvas({
 	sessionId,
 	tree,
 	status,
 	error,
+	archivedSessionIds = [],
+	initialPreviewTarget = null,
 	onOpenTurn,
+	loadSessionPreview,
+	onUnarchiveBranch,
 	onRenameBranch,
 	onToggleDetach,
 	t,
@@ -325,17 +606,45 @@ export function ConversationTreeCanvas({
 	const [collapseLongRuns, setCollapseLongRuns] = useState(true)
 	const [expandedStackIds, setExpandedStackIds] = useState(() => new Set())
 	const [openMenuCardId, setOpenMenuCardId] = useState(null)
+	const [previewTarget, setPreviewTarget] = useState(() => initialPreviewTarget)
 	const [transform, setTransform] = useState({ x: 24, y: 56, scale: 1 })
 	const [dragging, setDragging] = useState(false)
 
+	const archivedSet = useMemo(
+		() => (archivedSessionIds instanceof Set ? archivedSessionIds : new Set(archivedSessionIds ?? [])),
+		[archivedSessionIds],
+	)
+
+	useEffect(() => {
+		if (initialPreviewTarget !== null) setPreviewTarget(initialPreviewTarget)
+	}, [initialPreviewTarget])
+
 	const layout = useMemo(
-		() => buildCanvasLayout(tree, { currentId: sessionId, collapseLongRuns, expandedStackIds }),
-		[tree, sessionId, collapseLongRuns, expandedStackIds],
+		() => buildCanvasLayout(tree, {
+			currentId: sessionId,
+			collapseLongRuns,
+			expandedStackIds,
+			archivedSessionIds: archivedSet,
+		}),
+		[tree, sessionId, collapseLongRuns, expandedStackIds, archivedSet],
 	)
 	const stats = useMemo(() => conversationTreeStats(tree), [tree])
 
 	const TOP_RESERVE = 56
 	const BOTTOM_RESERVE = 132
+
+	const openArchivedPreview = useCallback((targetSessionId, turn) => {
+		setOpenMenuCardId(null)
+		setPreviewTarget({
+			sessionId: targetSessionId,
+			turn: Number.isSafeInteger(turn) ? turn : null,
+			nonce: Date.now() + Math.random(),
+		})
+	}, [])
+
+	const closeArchivedPreview = useCallback(() => {
+		setPreviewTarget(null)
+	}, [])
 
 	const fitCanvas = useCallback(() => {
 		const el = viewportRef.current
@@ -368,6 +677,7 @@ export function ConversationTreeCanvas({
 		if (!tree || layout.items.length === 0) return
 		if (initializedRootRef.current === tree.rootSessionId) return
 		initializedRootRef.current = tree.rootSessionId
+		setPreviewTarget(prev => (prev !== null && tree.sessionIds.includes(prev.sessionId) ? prev : null))
 		const el = viewportRef.current
 		if (!el) return
 		const vw = el.clientWidth || 800
@@ -388,7 +698,7 @@ export function ConversationTreeCanvas({
 	}, [tree, layout, fitCanvas])
 
 	useEffect(() => {
-		if (openMenuCardId === null) return
+		if (openMenuCardId === null || typeof document === 'undefined') return undefined
 		const close = () => setOpenMenuCardId(null)
 		document.addEventListener('click', close)
 		return () => document.removeEventListener('click', close)
@@ -411,6 +721,7 @@ export function ConversationTreeCanvas({
 	}
 
 	const onWheel = event => {
+		if (event.target?.closest?.('.ct-previewDrawer')) return
 		const el = viewportRef.current
 		if (!el) return
 		if (event.ctrlKey || event.metaKey) {
@@ -439,7 +750,7 @@ export function ConversationTreeCanvas({
 
 	const onPointerDown = event => {
 		if (event.button !== 0) return
-		if (event.target.closest('button, input, form, .ct-cardPopover, .ct-canvasToolbar')) return
+		if (event.target?.closest?.('button, input, form, .ct-cardPopover, .ct-canvasToolbar, .ct-previewDrawer')) return
 		setOpenMenuCardId(null)
 		dragState.current = {
 			pointerId: event.pointerId,
@@ -591,6 +902,7 @@ export function ConversationTreeCanvas({
 							className="ct-canvasEdge"
 							data-active={edge.active ? 'true' : 'false'}
 							data-waiting={edge.waiting ? 'true' : 'false'}
+							data-archived={edge.archived ? 'true' : 'false'}
 						/>
 					))}
 				</svg>
@@ -614,10 +926,14 @@ export function ConversationTreeCanvas({
 							key={item.id}
 							item={item}
 							currentId={sessionId}
+							archivedSet={archivedSet}
+							previewSessionId={previewTarget?.sessionId ?? null}
 							menuOpen={openMenuCardId === item.id}
 							onToggleMenu={() => setOpenMenuCardId(prev => (prev === item.id ? null : item.id))}
 							onCloseMenu={() => setOpenMenuCardId(null)}
 							onOpenTurn={onOpenTurn}
+							onPreviewArchived={openArchivedPreview}
+							onUnarchiveBranch={onUnarchiveBranch ?? (async () => {})}
 							onRenameBranch={onRenameBranch}
 							onToggleDetach={onToggleDetach}
 							t={t}
@@ -625,6 +941,19 @@ export function ConversationTreeCanvas({
 					)
 				))}
 			</div>
+
+			{previewTarget !== null && (
+				<ArchivedSessionPreviewDrawer
+					target={previewTarget}
+					isArchived={archivedSet.has(previewTarget.sessionId)}
+					escapeDisabled={openMenuCardId !== null}
+					loadSessionPreview={loadSessionPreview}
+					onUnarchiveBranch={onUnarchiveBranch ?? (async () => {})}
+					onOpenSession={onOpenTurn}
+					onClose={closeArchivedPreview}
+					t={t}
+				/>
+			)}
 		</div>
 	)
 }

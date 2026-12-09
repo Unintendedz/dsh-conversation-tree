@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { branchNavigation, branchProjection, branchProvenance, createBranch, lineageAnchorProjection } from '../lib/index.js'
+import { branchNavigation, branchProjection, branchProvenance, createBranch, lineageAnchorProjection, readSessionPreview } from '../lib/index.js'
 import { createMetadataStore } from '../lib/metadata-store.js'
 
 const native = { skip: !process.env.DSH_NATIVE_ROOT && 'set DSH_NATIVE_ROOT for native DSH integration' }
@@ -137,6 +137,12 @@ test('V4 zstd reply edits preserve inherited prefix, strip old reasoning, and st
 
 		const prov = await branchProvenance(ctx, { sessionIds: [child.id] }, { metadataStore, digestCache })
 		assert.equal(prov[child.id], true)
+
+		const coldPreview = await readSessionPreview(ctx, { sessionId: child.id }, { metadataStore })
+		assert.equal(coldPreview.sessionId, child.id)
+		assert.equal(coldPreview.turns.length, 1)
+		assert.equal(coldPreview.turns[0].messages[0].text, 'Synthetic question')
+		assert.equal(coldPreview.turns[0].messages[1].text, 'Synthetic edited answer')
 	} finally {
 		await owner.fiber.dispose()
 		await rm(storageRoot, { recursive: true, force: true })

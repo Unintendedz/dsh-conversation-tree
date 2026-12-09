@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { buildBranchNavigation, inferBranchDescriptor } from '../lib/navigation.js'
+import { buildBranchNavigation, buildSessionPreview, inferBranchDescriptor } from '../lib/navigation.js'
 
 function completedTurn(turn, userText, assistantText, seq, model = 'deepseek-chat') {
 	return [
@@ -407,4 +407,90 @@ test('reconstructs lineage for DSH 0.2.2+ unparented native forks via exact inhe
 	assert.equal(t4.action, 'fork')
 	assert.equal(t4.waiting, true)
 	assert.equal(t4.sessionTitle, 'Fork of fork1')
+})
+
+test('buildSessionPreview extracts full read-only turns with steers, attachments, tool calls, and labels while excluding hidden runtime messages', () => {
+	const source = {
+		header: { id: 'archived-1', createdAt: 42 },
+		events: [
+			{ type: 'session/title', seq: 0, time: 1, data: { title: 'Initial title' } },
+			{ type: 'turn/start', seq: 1, time: 2, data: { turn: 1 } },
+			{
+				type: 'user/message', seq: 2, time: 3, surfaceOp: 'append',
+				data: {
+					id: 'u1', role: 'user', source: { kind: 'user' },
+					content: [{ type: 'text', text: 'Inspect config' }, { type: 'image', attachment: { id: 'img-1' } }],
+				},
+			},
+			{
+				type: 'user/message', seq: 3, time: 4,
+				data: {
+					id: 'rt-1', role: 'user', source: { kind: 'runtime' },
+					content: [{ type: 'text', text: 'Hidden runtime context' }],
+				},
+			},
+			{
+				type: 'user/message', seq: 4, time: 5, surfaceOp: 'append',
+				data: {
+					id: 'u1-steer', role: 'user', source: { kind: 'user' },
+					content: [{ type: 'text', text: 'Also check ports' }],
+				},
+			},
+			{
+				type: 'assistant/message', seq: 5, time: 6, surfaceOp: 'append',
+				data: {
+					turn: 1, step: 1,
+					message: {
+						id: 'a1-step1', role: 'assistant',
+						source: { kind: 'model', provider: 'anthropic', model: 'claude-sonnet-4-5' },
+						content: [
+							{ type: 'reasoning', text: 'Internal thoughts' },
+							{ type: 'tool-call', id: 'c1', name: 'read_file', arguments: '{}' },
+						],
+					},
+				},
+			},
+			{
+				type: 'assistant/message', seq: 6, time: 7, surfaceOp: 'append',
+				data: {
+					turn: 1, step: 2,
+					message: {
+						id: 'a1-final', role: 'assistant',
+						source: { kind: 'model', provider: 'anthropic', model: 'claude-sonnet-4-5' },
+						content: [{ type: 'text', text: 'Config uses port 8080.' }],
+					},
+				},
+			},
+			{ type: 'turn/end', seq: 7, time: 8, data: { turn: 1, reason: { kind: 'completed' } } },
+			{ type: 'turn/start', seq: 8, time: 9, data: { turn: 2 } },
+			{
+				type: 'user/message', seq: 9, time: 10, surfaceOp: 'append',
+				data: { id: 'u2', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Stopped turn' }] },
+			},
+			{ type: 'session/title', seq: 10, time: 11, data: { title: 'Config audit' } },
+		],
+	}
+
+	const preview = buildSessionPreview(source, { labels: { 'archived-1': '旧方案归档' } })
+	assert.equal(preview.sessionId, 'archived-1')
+	assert.equal(preview.title, 'Config audit')
+	assert.equal(preview.label, '旧方案归档')
+	assert.equal(preview.createdAt, 42)
+	assert.equal(preview.turns.length, 2)
+
+	assert.equal(preview.turns[0].turn, 1)
+	assert.equal(preview.turns[0].completed, true)
+	assert.equal(preview.turns[0].model, 'claude-sonnet-4-5')
+	assert.deepEqual(preview.turns[0].messages, [
+		{ role: 'user', text: 'Inspect config', attachments: 1, toolCalls: [], model: null, time: 3 },
+		{ role: 'user', text: 'Also check ports', attachments: 0, toolCalls: [], model: null, time: 5 },
+		{ role: 'assistant', text: '', attachments: 0, toolCalls: ['read_file'], model: 'claude-sonnet-4-5', time: 6 },
+		{ role: 'assistant', text: 'Config uses port 8080.', attachments: 0, toolCalls: [], model: 'claude-sonnet-4-5', time: 7 },
+	])
+
+	assert.equal(preview.turns[1].turn, 2)
+	assert.equal(preview.turns[1].completed, false)
+	assert.deepEqual(preview.turns[1].messages, [
+		{ role: 'user', text: 'Stopped turn', attachments: 0, toolCalls: [], model: null, time: 10 },
+	])
 })

@@ -554,3 +554,270 @@ test('ConversationTreeView renders waiting and continued native forks, switches 
 	unsub()
 	for (const d of disposers.reverse()) d?.()
 })
+
+test('ConversationTreeView opens read-only preview drawer for archived branches, supports unarchiving, and guards openBranch', async () => {
+	const hooks = createHookHarness()
+	const { exports } = await loadBundle(hooks.react)
+	const opened = []
+	const unarchived = []
+	const previewRequested = []
+	let archivedIds = ['root', 'fork-archived']
+
+	const tree = {
+		rootSessionId: 'root',
+		currentId: 'fork-active',
+		sessionIds: ['root', 'fork-active', 'fork-archived'],
+		terminalSessionIds: [],
+		labels: { 'fork-archived': '归档方案' },
+		detached: {},
+		children: [{
+			id: 'turn-0',
+			turn: 1,
+			ownerSessionId: 'root',
+			action: null,
+			role: null,
+			samePromptAsParent: false,
+			userText: 'Design DB',
+			userNonText: false,
+			assistantText: 'Use Postgres',
+			assistantNonText: false,
+			completed: true,
+			pending: false,
+			waiting: false,
+			model: 'deepseek-chat',
+			sessionTitle: 'Design DB',
+			label: null,
+			detached: false,
+			canDetach: false,
+			sessionIds: ['root', 'fork-active', 'fork-archived'],
+			terminalSessionIds: ['root'],
+			children: [
+				{
+					id: 'turn-0-0',
+					turn: 2,
+					ownerSessionId: 'fork-active',
+					action: 'fork',
+					role: null,
+					samePromptAsParent: false,
+					userText: 'Continue active',
+					userNonText: false,
+					assistantText: 'Active reply',
+					assistantNonText: false,
+					completed: true,
+					pending: false,
+					waiting: false,
+					model: 'deepseek-chat',
+					sessionTitle: 'Active fork',
+					label: null,
+					detached: false,
+					canDetach: false,
+					sessionIds: ['fork-active'],
+					terminalSessionIds: ['fork-active'],
+					children: [],
+				},
+				{
+					id: 'turn-0-1',
+					turn: 2,
+					ownerSessionId: 'fork-archived',
+					action: 'fork',
+					role: null,
+					samePromptAsParent: false,
+					userText: 'Old archived path',
+					userNonText: false,
+					assistantText: 'Archived reply',
+					assistantNonText: false,
+					completed: true,
+					pending: false,
+					waiting: false,
+					model: 'claude-sonnet-4-5',
+					sessionTitle: 'Archived fork',
+					label: '归档方案',
+					detached: false,
+					canDetach: false,
+					sessionIds: ['fork-archived'],
+					terminalSessionIds: ['fork-archived'],
+					children: [],
+				},
+			],
+		}],
+	}
+
+	const navStore = {
+		subscribe: () => () => {},
+		getVersion: () => 1,
+		getSessionSnapshot: () => ({ user: {}, assistant: {}, tree, metadata: { labels: tree.labels, detached: {} }, version: 1 }),
+		revalidate: async () => ({ ok: true, value: { user: {}, assistant: {}, tree } }),
+	}
+
+	const workspaces = {
+		list: {
+			getSnapshot: () => ({ items: [], archivedSessionIds: archivedIds }),
+			subscribe: () => () => {},
+		},
+	}
+
+	const loadSessionPreview = async sessionId => {
+		previewRequested.push(sessionId)
+		return {
+			ok: true,
+			value: {
+				sessionId,
+				title: 'Archived fork',
+				label: '归档方案',
+				createdAt: 10,
+				turns: [
+					{
+						turn: 1,
+						completed: true,
+						model: 'deepseek-chat',
+						messages: [
+							{ role: 'user', text: 'Design DB', attachments: 0, toolCalls: [], model: null, time: 1 },
+							{ role: 'assistant', text: 'Use Postgres', attachments: 0, toolCalls: [], model: 'deepseek-chat', time: 2 },
+						],
+					},
+					{
+						turn: 2,
+						completed: true,
+						model: 'claude-sonnet-4-5',
+						messages: [
+							{ role: 'user', text: 'Old archived path', attachments: 1, toolCalls: [], model: null, time: 3 },
+							{ role: 'assistant', text: 'Archived reply full text', attachments: 0, toolCalls: ['read_file'], model: 'claude-sonnet-4-5', time: 4 },
+						],
+					},
+				],
+			},
+		}
+	}
+
+	const unarchiveBranch = async id => {
+		unarchived.push(id)
+		archivedIds = archivedIds.filter(item => item !== id)
+	}
+
+	const viewProps = () => ({
+		sessionId: 'fork-active',
+		useSession: sel => sel({ running: false }),
+		navStore,
+		workspaces,
+		openTurnFromCanvas: (id, turn) => { opened.push([id, turn]) },
+		loadSessionPreview,
+		unarchiveBranch,
+		t: (key, params) => (params ? `${key}:${JSON.stringify(params)}` : key),
+	})
+
+	let rendered = hooks.render(exports.ConversationTreeView, viewProps())
+	let nodes = jsxNodes(rendered)
+	const archivedChip = nodes.find(n => n.type === 'span' && n.props?.['data-kind'] === 'archived')
+	const archivedEndChip = nodes.find(n => n.type === 'span' && n.props?.['data-kind'] === 'archived-end')
+	assert.ok(archivedChip, 'archived branch card displays Archived chip')
+	assert.ok(archivedEndChip, 'parent turn with archived terminal session displays Archived end chip')
+
+	const cardButtons = nodes.filter(n => n.type === 'button' && n.props?.className === 'ct-turnCardMain')
+	assert.equal(cardButtons.length, 3)
+
+	// Clicking Turn 1 stays on active fork instead of attempting to open archived root
+	cardButtons[0].props.onClick()
+	assert.deepEqual(opened, [['fork-active', 1]])
+
+	// Clicking archived Turn 2 card opens read-only preview drawer instead of calling openTurnFromCanvas
+	cardButtons[2].props.onClick()
+	rendered = hooks.render(exports.ConversationTreeView, viewProps())
+	await new Promise(resolve => setImmediate(resolve))
+	rendered = hooks.render(exports.ConversationTreeView, viewProps())
+	nodes = jsxNodes(rendered)
+
+	assert.deepEqual(opened, [['fork-active', 1]], 'archived click must not navigate main view')
+	assert.deepEqual(previewRequested, ['fork-archived'])
+	const drawer = nodes.find(n => n.type === 'aside' && n.props?.className === 'ct-previewDrawer')
+	assert.ok(drawer, 'read-only preview drawer mounts')
+	assert.equal(drawer.props['data-archived'], 'true')
+	const focusedTurn = nodes.find(n => n.type === 'section' && n.props?.['data-preview-turn'] === '2')
+	assert.equal(focusedTurn?.props?.['data-focused'], 'true')
+
+	// Click Unarchive inside the preview drawer -> unarchives and transitions button to Open in Chat
+	const unarchiveBtn = nodes.find(n => n.type === 'button' && n.props?.className === 'ct-previewActionBtn')
+	assert.equal(unarchiveBtn?.props?.children, 'preview.unarchive')
+	unarchiveBtn.props.onClick()
+	await new Promise(resolve => setImmediate(resolve))
+	rendered = hooks.render(exports.ConversationTreeView, viewProps())
+	nodes = jsxNodes(rendered)
+
+	assert.deepEqual(unarchived, ['fork-archived'])
+	const restoredDrawer = nodes.find(n => n.type === 'aside' && n.props?.className === 'ct-previewDrawer')
+	assert.equal(restoredDrawer?.props?.['data-archived'], 'false')
+	const openSessionBtn = nodes.find(n => n.type === 'button' && n.props?.className === 'ct-previewActionBtn')
+	assert.equal(openSessionBtn?.props?.children, 'preview.openSession')
+
+	openSessionBtn.props.onClick()
+	assert.deepEqual(opened, [['fork-active', 1], ['fork-archived', 2]])
+
+	// Verify openBranch in apply() never calls uiWorkspace.openSession for an archived session,
+	// and redirects to the Tree view with a queued read-only preview request instead.
+	const guardHooks = createHookHarness()
+	const { exports: guardExports } = await loadBundle(guardHooks.react)
+	const openedMain = []
+	const viewSwitched = []
+	let registeredUserActions = null
+	let registeredTreeView = null
+	let registeredGuard = null
+	const guardDisposers = []
+	const guardCtx = {
+		effect(start) { const d = start(); guardDisposers.push(d); return d },
+		locale: { register: () => () => {}, bind: () => key => key },
+		uiConversation: { events: { register: () => () => {} } },
+		modelDirectories: { directoryFor() { throw new Error('not used') } },
+		workspaces: {
+			list: {
+				getSnapshot: () => ({ items: [], archivedSessionIds: ['archived-sibling'] }),
+				subscribe: () => () => {},
+			},
+		},
+		slots: {
+			inject(_name, mount) { return mount() },
+			entries(name) { return name === 'conversation.session' ? [{ store: {} }] : [] },
+			register(options, component) {
+				if (options.id === 'user-branch-actions') registeredUserActions = { options, component }
+				if (options.id === 'branches') registeredTreeView = { options, component }
+				if (options.id === 'branch-chat-navigation') registeredGuard = { options, component }
+				return () => {}
+			},
+		},
+		sessions: {
+			list: {
+				getSnapshot: () => ({
+					ids: ['active', 'archived-sibling'],
+					current: 'active',
+					byId: {
+						active: { id: 'active', retainedBy: { mainView: 1 } },
+						'archived-sibling': { id: 'archived-sibling', retainedBy: { mainView: 0 } },
+					},
+				}),
+				subscribe: () => () => {},
+			},
+			async refresh() {},
+		},
+		uiWorkspace: {
+			openSession(id) { openedMain.push(id) },
+			async unarchiveSession() {},
+		},
+		connection: { rpc: { async call() { return { ok: true, value: {} } } } },
+	}
+	guardExports.apply(guardCtx)
+
+	// Without conversationActionsRef mounted, opening an archived branch fails safely instead of calling openSession
+	const branchInjected = registeredUserActions.options.inject()
+	await assert.rejects(branchInjected.openBranch('archived-sibling', { turn: 2 }), /branch\.archivedError/)
+	assert.deepEqual(openedMain, [])
+
+	// Once header actions are bound, opening an archived branch switches to Tree and queues the preview request
+	registeredGuard.options.inject('active', { setView(view) { viewSwitched.push(view) } })
+	await branchInjected.openBranch('archived-sibling', { turn: 2 })
+	assert.deepEqual(openedMain, [], 'must never call uiWorkspace.openSession on an archived session')
+	assert.deepEqual(viewSwitched, ['branches'])
+	const treeInjected = registeredTreeView.options.inject()
+	const queued = treeInjected.previewRequestStore.consume()
+	assert.equal(queued?.sessionId, 'archived-sibling')
+	assert.equal(queued?.turn, 2)
+
+	for (const d of guardDisposers.reverse()) d?.()
+})

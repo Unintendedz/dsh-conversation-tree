@@ -49,6 +49,7 @@ const zh = {
 	'branch.previous': '上一个分支',
 	'branch.next': '下一个分支',
 	'branch.error': '无法切换分支：{message}',
+	'branch.archivedError': '该分支已归档，请先取消归档后再打开。',
 	'badge.editUser': '改提问',
 	'badge.editAssistant': '改回复',
 	'badge.regenerate': '重跑',
@@ -57,6 +58,8 @@ const zh = {
 	'badge.current': '当前',
 	'badge.detached': '独立侧栏',
 	'badge.sessionEnd': '会话终点',
+	'badge.archived': '已归档',
+	'badge.archivedEnd': '已归档终点',
 	'editor.help': '保存为新分支，原对话保持不变',
 	'editor.model': '模型',
 	'editor.effort': '推理强度',
@@ -86,6 +89,11 @@ const zh = {
 	'canvas.forkWaitingBody': '尚未发送新消息，点击切换继续',
 	'canvas.openTurn': '打开第 {turn} 轮：{text}',
 	'canvas.openFork': '打开独立分支：{text}',
+	'canvas.openArchivedTurn': '只读查看已归档第 {turn} 轮：{text}',
+	'canvas.openArchivedFork': '只读查看已归档分支：{text}',
+	'canvas.viewArchived': '只读查看已归档对话',
+	'canvas.unarchiveBranch': '取消归档',
+	'canvas.unarchiving': '正在取消归档…',
 	'canvas.branchMenu': '分支操作',
 	'canvas.nameBranch': '命名此分支',
 	'canvas.editBranchName': '修改分支名称',
@@ -94,6 +102,23 @@ const zh = {
 	'canvas.clearName': '清除',
 	'canvas.promoteBranch': '提升为独立会话（常驻侧栏）',
 	'canvas.reattachBranch': '收回对话树（合并侧栏）',
+	'preview.titleFallback': '已归档对话',
+	'preview.readOnlyBadge': '已归档 · 只读',
+	'preview.restoredBadge': '已取消归档',
+	'preview.turnCount': '{count} 轮对话',
+	'preview.unarchive': '取消归档',
+	'preview.unarchiving': '取消归档中…',
+	'preview.openSession': '打开会话',
+	'preview.close': '关闭只读预览',
+	'preview.loading': '正在读取已归档对话…',
+	'preview.empty': '此归档会话暂无对话消息。',
+	'preview.error': '无法读取已归档对话：{message}',
+	'preview.unarchiveError': '取消归档失败：{message}',
+	'preview.roleUser': '我',
+	'preview.roleAssistant': '助手',
+	'preview.attachments': '{count} 个附件',
+	'preview.toolCalls': '调用工具：{names}',
+	'preview.incomplete': '未完成',
 }
 
 const en = {
@@ -115,6 +140,7 @@ const en = {
 	'branch.previous': 'Previous branch',
 	'branch.next': 'Next branch',
 	'branch.error': 'Could not switch branch: {message}',
+	'branch.archivedError': 'This branch is archived. Unarchive it before opening.',
 	'badge.editUser': 'Edited prompt',
 	'badge.editAssistant': 'Edited reply',
 	'badge.regenerate': 'Rerun',
@@ -123,6 +149,8 @@ const en = {
 	'badge.current': 'Current',
 	'badge.detached': 'Standalone',
 	'badge.sessionEnd': 'Session end',
+	'badge.archived': 'Archived',
+	'badge.archivedEnd': 'Archived end',
 	'editor.help': 'Saves as a new branch; the original stays intact',
 	'editor.model': 'Model',
 	'editor.effort': 'Reasoning',
@@ -152,6 +180,11 @@ const en = {
 	'canvas.forkWaitingBody': 'No new messages yet · click to open',
 	'canvas.openTurn': 'Open turn {turn}: {text}',
 	'canvas.openFork': 'Open forked chat: {text}',
+	'canvas.openArchivedTurn': 'View archived turn {turn} (read-only): {text}',
+	'canvas.openArchivedFork': 'View archived branch (read-only): {text}',
+	'canvas.viewArchived': 'View archived conversation (read-only)',
+	'canvas.unarchiveBranch': 'Unarchive',
+	'canvas.unarchiving': 'Unarchiving…',
 	'canvas.branchMenu': 'Branch actions',
 	'canvas.nameBranch': 'Name branch',
 	'canvas.editBranchName': 'Rename branch',
@@ -160,6 +193,23 @@ const en = {
 	'canvas.clearName': 'Clear',
 	'canvas.promoteBranch': 'Promote to standalone sidebar session',
 	'canvas.reattachBranch': 'Fold back into conversation tree',
+	'preview.titleFallback': 'Archived conversation',
+	'preview.readOnlyBadge': 'Archived · Read-only',
+	'preview.restoredBadge': 'Restored',
+	'preview.turnCount': '{count} turns',
+	'preview.unarchive': 'Unarchive',
+	'preview.unarchiving': 'Unarchiving…',
+	'preview.openSession': 'Open in Chat',
+	'preview.close': 'Close read-only preview',
+	'preview.loading': 'Loading archived conversation…',
+	'preview.empty': 'This archived session has no messages.',
+	'preview.error': 'Could not load archived conversation: {message}',
+	'preview.unarchiveError': 'Could not unarchive session: {message}',
+	'preview.roleUser': 'You',
+	'preview.roleAssistant': 'Assistant',
+	'preview.attachments': '{count} attachment(s)',
+	'preview.toolCalls': 'Tools: {names}',
+	'preview.incomplete': 'Incomplete',
 }
 
 const css = `
@@ -296,6 +346,10 @@ const css = `
 .ct-canvasEdge[data-waiting="true"] {
 	stroke-dasharray: 4 4;
 }
+.ct-canvasEdge[data-archived="true"] {
+	stroke: color-mix(in oklch, var(--dsw-alias-border-l2) 72%, transparent);
+	stroke-dasharray: 5 4;
+}
 
 /* Collapsed Trunk / Linear Run Card */
 .ct-stackCard {
@@ -312,6 +366,10 @@ const css = `
 	background: var(--dsw-alias-bg-base);
 	text-align: start;
 	cursor: pointer;
+}
+.ct-stackCard[data-archived="true"] {
+	opacity: 0.78;
+	background: color-mix(in oklch, var(--dsw-alias-bg-base) 92%, var(--dsw-alias-border-l2));
 }
 .ct-stackCard[data-current-path="true"] {
 	border-style: solid;
@@ -359,6 +417,16 @@ const css = `
 }
 .ct-turnCard[data-waiting="true"] {
 	border-style: dashed;
+}
+.ct-turnCard[data-archived="true"] {
+	border-style: dashed;
+	background: color-mix(in oklch, var(--dsw-alias-bg-base) 92%, var(--dsw-alias-border-l2));
+	color: var(--dsw-alias-label-secondary);
+}
+.ct-turnCard[data-preview-selected="true"] {
+	border-style: solid;
+	border-color: var(--dsw-alias-state-business-primary);
+	box-shadow: 0 0 0 2px color-mix(in oklch, var(--dsw-alias-state-business-primary) 22%, transparent);
 }
 .ct-turnCard[data-current-terminal="true"] {
 	border-style: solid;
@@ -424,6 +492,21 @@ const css = `
 	border-color: color-mix(in oklch, var(--dsw-alias-state-business-primary) 40%, var(--dsw-alias-border-l2));
 	color: var(--dsw-alias-state-business-primary);
 	background: color-mix(in oklch, var(--dsw-alias-state-business-primary) 8%, transparent);
+}
+.ct-chip[data-kind="archived"],
+.ct-chip[data-kind="archived-end"] {
+	border-style: dashed;
+	color: var(--dsw-alias-label-secondary);
+	background: color-mix(in oklch, var(--dsw-alias-label-tertiary) 10%, transparent);
+}
+.ct-chip[data-kind="restored"] {
+	border-color: color-mix(in oklch, var(--dsw-alias-state-business-primary) 45%, var(--dsw-alias-border-l2));
+	color: var(--dsw-alias-state-business-primary);
+	background: color-mix(in oklch, var(--dsw-alias-state-business-primary) 10%, transparent);
+}
+.ct-chip[data-kind="incomplete"] {
+	color: var(--dsw-alias-label-tertiary);
+	background: color-mix(in oklch, var(--dsw-alias-label-tertiary) 8%, transparent);
 }
 .ct-branchLabelPill {
 	display: inline-flex;
@@ -807,8 +890,200 @@ const css = `
 	outline-offset: 4px;
 }
 
+/* Read-only Archived Session Preview Drawer */
+.ct-previewDrawer {
+	position: absolute;
+	inset-block: 56px 16px;
+	inset-inline-end: 16px;
+	z-index: 8;
+	display: flex;
+	flex-direction: column;
+	inline-size: min(440px, calc(100% - 32px));
+	max-block-size: calc(100% - 72px);
+	border: 1px solid var(--dsw-alias-border-l2);
+	border-radius: 14px;
+	color: var(--dsw-alias-label-primary);
+	background: var(--dsw-alias-bg-base);
+	box-shadow: 0 12px 32px oklch(0% none 0 / 0.18);
+	cursor: default;
+	user-select: text;
+	overflow: clip;
+}
+.ct-previewHeader {
+	flex: none;
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 10px;
+	padding-block: 12px;
+	padding-inline: 14px;
+	border-block-end: 1px solid var(--dsw-alias-border-l2);
+	background: color-mix(in oklch, var(--dsw-alias-bg-base) 94%, var(--dsw-alias-border-l2));
+}
+.ct-previewHeadingWrap {
+	flex: 1 1 auto;
+	min-inline-size: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+}
+.ct-previewTitle {
+	margin: 0;
+	font-size: 13.5px;
+	font-weight: 600;
+	line-height: 19px;
+	white-space: nowrap;
+	overflow: clip;
+	text-overflow: ellipsis;
+}
+.ct-previewMeta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+}
+.ct-previewCount {
+	color: var(--dsw-alias-label-tertiary);
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+}
+.ct-previewHeaderActions {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+.ct-previewActionBtn {
+	min-block-size: 28px;
+	padding-block: 4px;
+	padding-inline: 10px;
+	border: 1px solid var(--dsw-alias-border-l2);
+	border-radius: 8px;
+	color: var(--dsw-alias-label-primary);
+	background: transparent;
+	font: inherit;
+	font-size: 12px;
+	font-weight: 500;
+	white-space: nowrap;
+	cursor: pointer;
+}
+.ct-previewActionBtn[data-primary="true"] {
+	border-color: var(--dsw-alias-state-business-primary);
+	color: oklch(100% none 0);
+	background: var(--dsw-alias-state-business-primary);
+}
+.ct-previewActionBtn:disabled { opacity: 0.55; cursor: not-allowed; }
+.ct-previewCloseBtn {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	inline-size: 28px;
+	block-size: 28px;
+	padding: 0;
+	border: 0;
+	border-radius: 7px;
+	color: var(--dsw-alias-label-tertiary);
+	background: transparent;
+	cursor: pointer;
+}
+.ct-previewBannerError {
+	flex: none;
+	margin: 0;
+	padding-block: 8px;
+	padding-inline: 14px;
+	border-block-end: 1px solid var(--dsw-alias-border-l2);
+	color: var(--dsw-alias-state-error-primary);
+	background: color-mix(in oklch, var(--dsw-alias-state-error-primary) 8%, var(--dsw-alias-bg-base));
+	font-size: 12px;
+	line-height: 17px;
+}
+.ct-previewBody {
+	flex: 1 1 auto;
+	min-block-size: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-gutter: stable;
+	padding-block: 12px 24px;
+	padding-inline: 14px;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+.ct-previewState {
+	margin-block: 28px;
+	margin-inline: auto;
+	color: var(--dsw-alias-label-secondary);
+	font-size: 12.5px;
+	line-height: 19px;
+	text-align: center;
+}
+.ct-previewState[data-error="true"] {
+	color: var(--dsw-alias-state-error-primary);
+}
+.ct-previewTurn {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding-block: 10px;
+	padding-inline: 11px;
+	border: 1px solid var(--dsw-alias-border-l2);
+	border-radius: 11px;
+	background: var(--dsw-alias-bg-base);
+}
+.ct-previewTurn[data-focused="true"] {
+	border-color: color-mix(in oklch, var(--dsw-alias-state-business-primary) 55%, var(--dsw-alias-border-l2));
+	background: color-mix(in oklch, var(--dsw-alias-state-business-primary) 4%, var(--dsw-alias-bg-base));
+}
+.ct-previewTurnHeader {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+}
+.ct-previewMessages {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.ct-previewMessage {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding-block: 8px;
+	padding-inline: 10px;
+	border-radius: 9px;
+}
+.ct-previewMessage[data-role="user"] {
+	background: var(--dsw-specific-bubble, color-mix(in oklch, var(--dsw-alias-state-business-primary) 7%, var(--dsw-alias-bg-base)));
+}
+.ct-previewMessage[data-role="assistant"] {
+	background: color-mix(in oklch, var(--dsw-alias-border-l2) 28%, var(--dsw-alias-bg-base));
+}
+.ct-previewRole {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--dsw-alias-label-tertiary);
+	font-size: 11px;
+	font-weight: 600;
+}
+.ct-previewTools {
+	color: var(--dsw-alias-label-tertiary);
+	font-size: 11.5px;
+	line-height: 16px;
+	overflow-wrap: anywhere;
+}
+.ct-previewText {
+	color: var(--dsw-alias-label-primary);
+	font-size: 13px;
+	line-height: 20px;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
 /* Focus, Hover & Motion (Good CSS) */
-:is(.ct-toolBtn, .ct-stackCard, .ct-turnCardMain, .ct-cardMenuBtn, .ct-popoverItem, .ct-popoverSecondaryBtn, .ct-popoverPrimaryBtn, .ct-inlineButton, .ct-branchButton, .ct-modelOption, .ct-editorButton, .ct-editorText, .ct-editorSelect, .ct-renameInput):focus-visible {
+:is(.ct-toolBtn, .ct-stackCard, .ct-turnCardMain, .ct-cardMenuBtn, .ct-popoverItem, .ct-popoverSecondaryBtn, .ct-popoverPrimaryBtn, .ct-previewActionBtn, .ct-previewCloseBtn, .ct-inlineButton, .ct-branchButton, .ct-modelOption, .ct-editorButton, .ct-editorText, .ct-editorSelect, .ct-renameInput):focus-visible {
 	outline: 2px solid var(--dsw-alias-state-business-primary);
 	outline-offset: 2px;
 }
@@ -818,6 +1093,8 @@ const css = `
 	.ct-cardMenuBtn:hover:not(:disabled),
 	.ct-popoverItem:hover:not(:disabled),
 	.ct-popoverSecondaryBtn:hover:not(:disabled),
+	.ct-previewCloseBtn:hover:not(:disabled),
+	.ct-previewActionBtn:not([data-primary="true"]):hover:not(:disabled),
 	.ct-inlineButton:hover:not(:disabled),
 	.ct-branchButton:hover:not(:disabled),
 	.ct-modelOption:hover:not(:disabled),
@@ -828,17 +1105,18 @@ const css = `
 	.ct-turnCard:hover { border-color: var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); }
 	.ct-stackCard:hover { border-color: var(--dsw-alias-state-business-primary); }
 	.ct-editorButton[data-primary="true"]:hover:not(:disabled),
-	.ct-popoverPrimaryBtn:hover:not(:disabled) {
+	.ct-popoverPrimaryBtn:hover:not(:disabled),
+	.ct-previewActionBtn[data-primary="true"]:hover:not(:disabled) {
 		filter: brightness(1.06);
 	}
 }
 
-:is(.ct-toolBtn, .ct-inlineButton, .ct-branchButton, .ct-editorButton, .ct-popoverPrimaryBtn, .ct-popoverSecondaryBtn):active:not(:disabled) {
+:is(.ct-toolBtn, .ct-inlineButton, .ct-branchButton, .ct-editorButton, .ct-popoverPrimaryBtn, .ct-popoverSecondaryBtn, .ct-previewActionBtn, .ct-previewCloseBtn):active:not(:disabled) {
 	transform: scale(0.97);
 }
 
 @media (prefers-reduced-motion: no-preference) {
-	:is(.ct-toolBtn, .ct-inlineButton, .ct-branchButton, .ct-editorButton, .ct-turnCard, .ct-stackCard) {
+	:is(.ct-toolBtn, .ct-inlineButton, .ct-branchButton, .ct-editorButton, .ct-previewActionBtn, .ct-previewCloseBtn, .ct-turnCard, .ct-stackCard) {
 		transition: background-color 140ms ease-out, border-color 140ms ease-out, color 140ms ease-out, transform 140ms ease-out;
 	}
 }
@@ -847,6 +1125,7 @@ const css = `
 	.ct-inlineButton, .ct-branchButton { inline-size: 40px; block-size: 40px; }
 	.ct-branchNav { block-size: 40px; }
 	.ct-cardMenuBtn { inline-size: 36px; block-size: 36px; }
+	.ct-previewCloseBtn { inline-size: 36px; block-size: 36px; }
 }
 `
 
@@ -1132,17 +1411,33 @@ function versionBadgeInfo(versions, index, t) {
 	return null
 }
 
-function versionTooltip(versions, targetIndex, fallbackLabel, t) {
+const EMPTY_ARCHIVED_IDS = Object.freeze([])
+
+function useArchivedSessionIds(workspaces, override) {
+	const subscribe = useCallback(
+		listener => (typeof workspaces?.list?.subscribe === 'function' ? workspaces.list.subscribe(listener) : () => {}),
+		[workspaces],
+	)
+	const getSnapshot = useCallback(
+		() => workspaces?.list?.getSnapshot?.()?.archivedSessionIds ?? EMPTY_ARCHIVED_IDS,
+		[workspaces],
+	)
+	const fromStore = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+	return override ?? fromStore
+}
+
+function versionTooltip(versions, targetIndex, fallbackLabel, archivedSet, t) {
 	const item = versions?.[targetIndex]
 	if (!item) return fallbackLabel
 	const parts = [fallbackLabel]
 	if (item.label) parts.push(item.label)
 	else if (item.action === 'edit-assistant') parts.push(t('badge.edited'))
 	if (item.model) parts.push(formatShortModel(item.model))
+	if (archivedSet?.has(item.sessionId)) parts.push(t('badge.archived'))
 	return parts.join(' · ')
 }
 
-function BranchCounter({ branch, disabled, openBranch, onError, t }) {
+function BranchCounter({ branch, turn, archivedSet, disabled, openBranch, onError, t }) {
 	const [switching, setSwitching] = useState(false)
 	if (branch === undefined || branch.ids.length < 2) return null
 	const previousId = branch.ids[branch.index - 1]
@@ -1154,7 +1449,7 @@ function BranchCounter({ branch, disabled, openBranch, onError, t }) {
 		setSwitching(true)
 		onError(null)
 		try {
-			await openBranch(targetId)
+			await openBranch(targetId, { turn })
 		} catch (error) {
 			onError(t('branch.error', { message: error instanceof Error ? error.message : String(error) }))
 		} finally {
@@ -1169,7 +1464,7 @@ function BranchCounter({ branch, disabled, openBranch, onError, t }) {
 				className="ct-branchButton"
 				disabled={disabled || switching || previousId === undefined}
 				aria-label={t('branch.previous')}
-				title={versionTooltip(branch.versions, branch.index - 1, t('branch.previous'), t)}
+				title={versionTooltip(branch.versions, branch.index - 1, t('branch.previous'), archivedSet, t)}
 				onClick={() => { void go(previousId) }}
 			>
 				<Icon kind="previous" />
@@ -1182,7 +1477,7 @@ function BranchCounter({ branch, disabled, openBranch, onError, t }) {
 				className="ct-branchButton"
 				disabled={disabled || switching || nextId === undefined}
 				aria-label={t('branch.next')}
-				title={versionTooltip(branch.versions, branch.index + 1, t('branch.next'), t)}
+				title={versionTooltip(branch.versions, branch.index + 1, t('branch.next'), archivedSet, t)}
 				onClick={() => { void go(nextId) }}
 			>
 				<Icon kind="next" />
@@ -1601,6 +1896,8 @@ export function UserBranchActions({
 	navStore,
 	loadNavigation,
 	openBranch,
+	workspaces,
+	archivedSessionIds,
 	getModelDirectory,
 	t,
 }) {
@@ -1614,6 +1911,8 @@ export function UserBranchActions({
 	const running = useSession ? Boolean(useSession(snapshot => snapshot?.running)) : false
 	const userText = useChat ? useChat(chat => turnUserText({ chat }, turn)) : ''
 	const nodeKey = useChat ? useChat(chat => turnUserNodeKey({ chat }, turn)) : undefined
+	const archivedIds = useArchivedSessionIds(workspaces, archivedSessionIds)
+	const archivedSet = useMemo(() => new Set(archivedIds), [archivedIds])
 
 	const navigation = useNavigationSource(navStore, loadNavigation, sessionId, running)
 	const branch = Number.isSafeInteger(turn) ? navigation.user?.[turn] : undefined
@@ -1636,6 +1935,8 @@ export function UserBranchActions({
 		<>
 			<BranchCounter
 				branch={branch}
+				turn={turn}
+				archivedSet={archivedSet}
 				disabled={running || busy}
 				openBranch={openBranch}
 				onError={setError}
@@ -1699,6 +2000,8 @@ export function AssistantBranchActions({
 	navStore,
 	loadNavigation,
 	openBranch,
+	workspaces,
+	archivedSessionIds,
 	getModelDirectory,
 	t,
 }) {
@@ -1708,6 +2011,8 @@ export function AssistantBranchActions({
 	const hasUser = useChat ? useChat(chat => turnUserNodeKey({ chat }, turn) !== undefined || turnUserText({ chat }, turn) !== '') : false
 	const assistantText = useChat ? useChat(chat => turnAssistantText({ chat }, turn)) : ''
 	const running = useSession ? Boolean(useSession(snapshot => snapshot?.running)) : false
+	const archivedIds = useArchivedSessionIds(workspaces, archivedSessionIds)
+	const archivedSet = useMemo(() => new Set(archivedIds), [archivedIds])
 
 	const [editing, setEditing] = useState(false)
 	const [busy, setBusy] = useState(false)
@@ -1763,6 +2068,8 @@ export function AssistantBranchActions({
 			<span ref={anchorRef} hidden />
 			<BranchCounter
 				branch={branch}
+				turn={turn}
+				archivedSet={archivedSet}
 				disabled={running || busy}
 				openBranch={openBranch}
 				onError={setError}
@@ -1801,14 +2108,34 @@ export function ConversationTreeView({
 	useSession,
 	navStore,
 	loadNavigation,
+	workspaces,
+	archivedSessionIds,
+	previewRequestStore,
 	openTurnFromCanvas,
 	openSession,
+	loadSessionPreview,
+	unarchiveBranch,
 	renameBranch,
 	toggleDetachBranch,
 	t,
 }) {
 	const running = useSession ? Boolean(useSession(snapshot => snapshot?.running)) : false
 	const { status, tree, error } = useNavigationSource(navStore, loadNavigation, sessionId, running)
+	const effectiveArchivedIds = useArchivedSessionIds(workspaces, archivedSessionIds)
+	const [initialPreviewTarget, setInitialPreviewTarget] = useState(
+		() => previewRequestStore?.consume?.() ?? null,
+	)
+
+	useEffect(() => {
+		if (typeof previewRequestStore?.subscribe !== 'function') return undefined
+		const take = () => {
+			const next = previewRequestStore.consume?.() ?? null
+			if (next !== null) setInitialPreviewTarget(next)
+		}
+		take()
+		return previewRequestStore.subscribe(take)
+	}, [previewRequestStore])
+
 	const handleOpenTurn = openTurnFromCanvas ?? ((targetId) => openSession?.(targetId))
 	return (
 		<ConversationTreeCanvas
@@ -1816,7 +2143,11 @@ export function ConversationTreeView({
 			tree={tree}
 			status={status}
 			error={error}
+			archivedSessionIds={effectiveArchivedIds}
+			initialPreviewTarget={initialPreviewTarget}
 			onOpenTurn={handleOpenTurn}
+			loadSessionPreview={loadSessionPreview}
+			onUnarchiveBranch={unarchiveBranch ?? (async () => {})}
 			onRenameBranch={renameBranch ?? (async () => {})}
 			onToggleDetach={toggleDetachBranch ?? (async () => {})}
 			t={t}
@@ -2121,6 +2452,33 @@ export function apply(ctx) {
 		},
 	}
 
+	let pendingPreviewRequest = null
+	const previewRequestListeners = new Set()
+	const previewRequestStore = {
+		request(sessionId, turn) {
+			pendingPreviewRequest = {
+				sessionId,
+				turn: Number.isSafeInteger(turn) ? turn : null,
+				nonce: Date.now() + Math.random(),
+			}
+			for (const fn of previewRequestListeners) fn()
+		},
+		consume() {
+			const next = pendingPreviewRequest
+			pendingPreviewRequest = null
+			return next
+		},
+		subscribe(fn) {
+			previewRequestListeners.add(fn)
+			return () => { previewRequestListeners.delete(fn) }
+		},
+	}
+
+	const isSessionArchived = sessionId => {
+		const archived = ctx.workspaces?.list?.getSnapshot?.()?.archivedSessionIds
+		return Array.isArray(archived) && archived.includes(sessionId)
+	}
+
 	const navStore = createFamilyStore(ctx, meta => metadataSignal.publish(meta))
 
 	ctx.effect(() => installStyles(), 'dsh-conversation-tree: styles')
@@ -2129,7 +2487,15 @@ export function apply(ctx) {
 	ctx.effect(() => navStore.watchSessions(), 'dsh-conversation-tree: family sync')
 	ctx.uiConversation.events.register(interruptedTurnActionsDefinition)
 
-	const openBranch = async sessionId => {
+	const openBranch = async (sessionId, options = {}) => {
+		if (isSessionArchived(sessionId)) {
+			if (typeof conversationActionsRef?.setView === 'function') {
+				previewRequestStore.request(sessionId, options?.turn)
+				conversationActionsRef.setView('branches')
+				return
+			}
+			throw new Error(t('branch.archivedError'))
+		}
 		if (ctx.sessions.list.getSnapshot().byId[sessionId] === undefined) await ctx.sessions.refresh()
 		if (ctx.sessions.list.getSnapshot().byId[sessionId] === undefined) {
 			throw new Error(`branch "${sessionId}" is not available in the session list`)
@@ -2145,6 +2511,10 @@ export function apply(ctx) {
 	}
 
 	const openTurnFromCanvas = async (targetSessionId, turn) => {
+		if (isSessionArchived(targetSessionId)) {
+			previewRequestStore.request(targetSessionId, turn)
+			return
+		}
 		const activeId = activeMainSessionId(ctx.sessions.list.getSnapshot())
 		pendingScroll = Number.isSafeInteger(turn) ? { sessionId: targetSessionId, turn } : null
 		if (targetSessionId === activeId) {
@@ -2160,7 +2530,24 @@ export function apply(ctx) {
 			}
 			return
 		}
-		await openBranch(targetSessionId)
+		await openBranch(targetSessionId, { turn })
+	}
+
+	const loadSessionPreview = async targetSessionId => ctx.connection.rpc.call(
+		'/dsh-conversation-tree',
+		'preview',
+		{ sessionId: targetSessionId },
+	)
+
+	const unarchiveBranch = async targetSessionId => {
+		if (typeof ctx.uiWorkspace?.unarchiveSession === 'function') {
+			await ctx.uiWorkspace.unarchiveSession(targetSessionId)
+		} else if (typeof ctx.workspaces?.unarchiveSession === 'function') {
+			await ctx.workspaces.unarchiveSession(targetSessionId)
+		} else {
+			throw new Error('uiWorkspace.unarchiveSession is not available')
+		}
+		void navStore.revalidate(targetSessionId, true).catch(() => {})
 	}
 
 	const createBranch = async (payload, signal) => {
@@ -2215,6 +2602,7 @@ export function apply(ctx) {
 		createBranch,
 		navStore,
 		openBranch,
+		workspaces: ctx.workspaces,
 		getModelDirectory: sessionId => ctx.modelDirectories.directoryFor(sessionId),
 	})
 
@@ -2226,7 +2614,11 @@ export function apply(ctx) {
 		label: () => t('view.tree'),
 		inject: () => ({
 			navStore,
+			workspaces: ctx.workspaces,
+			previewRequestStore,
 			openTurnFromCanvas,
+			loadSessionPreview,
+			unarchiveBranch,
 			renameBranch,
 			toggleDetachBranch,
 		}),
